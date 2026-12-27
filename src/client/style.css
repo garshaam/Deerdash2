@@ -29,7 +29,7 @@ button.ghost { background: transparent; color: var(--ink); border: 1px solid rgb
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .hud { position: absolute; inset: 0; pointer-events: none; }
 .hud .panel { pointer-events: auto; }
-.topbar, .hotbar, .minimap-wrap, .help, .skills, .teams {
+.topbar, .hotbar, .minimap-wrap, .help, .event, .skills, .teams {
   position: absolute; background: var(--panel); border-radius: 10px; padding: 8px 10px;
 }
 .topbar { top: 12px; left: 12px; display: flex; gap: 12px; align-items: center; }
@@ -39,6 +39,7 @@ button.ghost { background: transparent; color: var(--ink); border: 1px solid rgb
 .minimap-wrap { right: 12px; top: 12px; }
 .minimap-wrap canvas { width: 220px; height: 220px; background: #2d4a32; border-radius: 8px; }
 .help { left: 12px; bottom: 16px; font-size: 12px; max-width: 280px; }
+.event { left: 12px; bottom: 108px; font-size: 13px; }
 .skills { left: 12px; top: 72px; }
 .teams { right: 12px; bottom: 16px; width: 240px; }
 .hpbar { width: 180px; height: 12px; background: #333; border-radius: 8px; overflow: hidden; }

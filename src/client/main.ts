@@ -57,6 +57,7 @@ app.innerHTML = `
       <div class="hotbar panel" id="hotbar"></div>
       <div class="minimap-wrap panel"><canvas id="minimap" width="220" height="220"></canvas></div>
       <div class="help panel">WASD move · Shift sprint · Space jump · Mouse aim/fire · R reload · 1-5 weapons · E interact · V camera</div>
+      <div class="event panel hidden" id="eventLine"></div>
       <div class="teams panel">
         <div>Teams</div>
         <input id="teamName" placeholder="Team name" />
@@ -167,11 +168,23 @@ function onMessage(msg: ServerMessage) {
     if (msg.you.alive === false) {
       $('spawn').classList.remove('hidden');
     }
+    const notes: string[] = [];
     for (const e of msg.events) {
-      if (e.kind === 'hit') audio.hit();
-      if (e.kind === 'kill') audio.deer();
-      if (e.kind === 'loot') audio.loot();
+      if (e.kind === 'hit') {
+        audio.hit();
+        notes.push(`Hit for ${Math.round(e.amount)}`);
+      }
+      if (e.kind === 'kill') {
+        audio.deer();
+        notes.push(`${e.rarity} ${e.deerType} down`);
+      }
+      if (e.kind === 'loot') {
+        audio.loot();
+        notes.push(e.text);
+      }
+      if (e.kind === 'teamWarn') notes.push(e.text);
     }
+    if (notes.length) showEvent(notes.join(' · '));
   } else if (msg.type === 'googleUpgrade') {
     if (msg.url) window.open(msg.url, 'google-upgrade', 'width=480,height=640');
     else alert(msg.message);
@@ -185,10 +198,24 @@ async function enterGame() {
   $('game').classList.remove('hidden');
   if (!renderer.domElement.parentElement) $('game').prepend(renderer.domElement);
   if (!manifest) {
-    manifest = await (await fetch('/maps/mequon-madness/manifest.json')).json();
-    streamer = new ChunkStreamer(scene, manifest, 'mequon-madness');
+    const loaded = (await (await fetch('/maps/mequon-madness/manifest.json')).json()) as MapManifest;
+    manifest = loaded;
+    streamer = new ChunkStreamer(scene, loaded, 'mequon-madness');
   }
   renderer.domElement.requestPointerLock?.();
+}
+
+function showEvent(text: string): void {
+  const line = $('eventLine');
+  line.textContent = text;
+  line.classList.remove('hidden');
+  window.clearTimeout(showEvent.timer);
+  showEvent.timer = window.setTimeout(() => line.classList.add('hidden'), 2200);
+}
+showEvent.timer = 0;
+
+function gameOpen(): boolean {
+  return !$('game').classList.contains('hidden');
 }
 
 function sendInput() {
@@ -371,12 +398,19 @@ window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'e') ws?.send(JSON.stringify({ type: 'interact' }));
 });
 window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
-window.addEventListener('mousedown', () => {
+window.addEventListener('mousedown', (e) => {
+  if (!gameOpen()) return;
+  const target = e.target as HTMLElement | null;
+  if (target?.closest('button, input, a, .panel, .modal')) return;
+  if (!document.pointerLockElement) renderer.domElement.requestPointerLock?.();
   firing = true;
   audio.shoot();
 });
 window.addEventListener('mouseup', () => {
   firing = false;
+});
+document.addEventListener('pointerlockchange', () => {
+  if (!document.pointerLockElement) firing = false;
 });
 window.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement) {

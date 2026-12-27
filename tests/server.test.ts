@@ -30,6 +30,18 @@ describe('health and websocket server', () => {
     expect(await res.text()).toBe('ok');
   });
 
+  it('does not publish the real-to-fake business name map', async () => {
+    const config = await fetch(`http://127.0.0.1:${port}/maps/configs/mequon-madness.json`);
+    expect(config.status).toBe(404);
+    const leaked = await config.text();
+    expect(leaked).not.toMatch(/Piggly Wiggly|Kwik Trip|Walmart/);
+
+    const manifest = await fetch(`http://127.0.0.1:${port}/maps/mequon-madness/manifest.json`);
+    expect(manifest.status).toBe(200);
+    const manifestText = await manifest.text();
+    expect(manifestText).not.toMatch(/Piggly Wiggly|Kwik Trip|Walmart/);
+  });
+
   it('accepts a guest websocket hello and spawn flow', async () => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}`);
     const messages: unknown[] = [];

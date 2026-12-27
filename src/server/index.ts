@@ -80,7 +80,17 @@ export function createGameServer(): GameServer {
       return;
     }
     if (req.method === 'GET' && url.pathname.startsWith('/maps/')) {
-      const file = safeJoin(mapsDir(), url.pathname.slice('/maps/'.length));
+      const rel = url.pathname.slice('/maps/'.length);
+      if (rel === 'configs' || rel.startsWith('configs/')) {
+        res.writeHead(404).end('Not found');
+        return;
+      }
+      const file = safeJoin(mapsDir(), rel);
+      const configsRoot = path.join(mapsDir(), 'configs');
+      if (file && (file === configsRoot || file.startsWith(configsRoot + path.sep))) {
+        res.writeHead(404).end('Not found');
+        return;
+      }
       if (file && serveFile(res, file)) return;
       res.writeHead(404).end('Not found');
       return;
