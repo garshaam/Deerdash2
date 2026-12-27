@@ -21,6 +21,14 @@ export function teamPanelHoldRender(inputFocused: boolean, teamId: string | null
   return inputFocused && !teamId;
 }
 
+export function panelHotkeyLabel(name: string, hotkey: string): string {
+  return `${name} [${hotkey}]`;
+}
+
+export function toggleCollapsed(collapsed: boolean): boolean {
+  return !collapsed;
+}
+
 export function ammoLabel(weapon: WeaponId, mag: number, ammo: number): string {
   const def = WEAPONS[weapon];
   const reserve = def.infiniteAmmo ? '∞' : String(Math.max(0, ammo));

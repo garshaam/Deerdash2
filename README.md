@@ -81,6 +81,8 @@ Authorized redirect URI: `https://<your-host>/auth/google/callback` (or `http://
 - WASD move, Shift sprint, Space jump
 - Mouse look / fire, R reload, 1-5 hotbar, E interact
 - V toggles first-person / third-person
+- K collapses or expands Skills, T collapses or expands Teams
+- M opens the big map
 
 Enterable buildings have open doorways and stay seamless (no loading screen). Roofs stay solid indoors. In third person, the camera pulls in so it does not clip through ceilings or walls.
 

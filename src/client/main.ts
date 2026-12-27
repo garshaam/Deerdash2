@@ -9,7 +9,7 @@ function wsUrl(): string {
 }
 import type { MapManifest, Skills } from '../shared/types.js';
 import { SKILL_IDS, type SkillId } from '../shared/constants.js';
-import { ammoLabel, skillChevrons, skillLabel, teamPanelHoldRender } from '../shared/hudFormat.js';
+import { ammoLabel, panelHotkeyLabel, skillChevrons, skillLabel, teamPanelHoldRender, toggleCollapsed } from '../shared/hudFormat.js';
 import { WEAPONS } from '../shared/weapons.js';
 import { GameAudio } from './audio.js';
 import { ChunkStreamer } from './chunks.js';
@@ -34,6 +34,7 @@ app.innerHTML = `
       <div class="row">
         <button id="play">Play as guest</button>
         <button id="google" class="google-btn">${GOOGLE_G}<span>Sign in with Google</span></button>
+        <button id="creditsBtn" class="secondary">Credits</button>
       </div>
       <p class="note" id="googleNote">Google sign-in activates once GOOGLE_CLIENT_ID is configured.</p>
     </div>
@@ -56,13 +57,12 @@ app.innerHTML = `
         <div id="xp"></div>
         <button id="camBtn" class="ghost">Camera (V)</button>
         <button id="muteBtn" class="ghost">Mute</button>
-        <button id="creditsBtn" class="ghost">Credits</button>
-        <button id="upgradeBtn" class="google-btn compact">${GOOGLE_G}<span>Upgrade to Google</span></button>
+        <button id="upgradeBtn" class="google-btn compact">${GOOGLE_G}<span>Login with Google</span></button>
       </div>
       <div class="skills panel" id="skills"></div>
       <div class="hotbar panel" id="hotbar"></div>
       <div class="minimap-wrap panel"><canvas id="minimap" width="220" height="220"></canvas></div>
-      <div class="help panel">WASD move · Shift sprint · Space jump · Mouse aim/fire · R reload · 1-5 weapons · E interact · V camera · M map</div>
+      <div class="help panel">WASD move · Shift sprint · Space jump · Mouse aim/fire · R reload · 1-5 weapons · E interact · V camera · M map · K skills · T teams</div>
       <div class="event panel hidden" id="eventLine"></div>
       <div class="teams panel" id="teams"></div>
       <div class="chat panel">
@@ -108,6 +108,8 @@ let chunkBusy = false;
 let mapOpen = false;
 let hudKey = '';
 let teamsKey = '';
+let skillsCollapsed = false;
+let teamsCollapsed = false;
 const remotePrev = new Map<string, Pose>();
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -300,17 +302,30 @@ function updateHud() {
     })
     .join('');
   const skills = you.skills as Skills;
-  $('skills').innerHTML = `<div class="skills-title">Skills · SP ${you.unspent}</div>${SKILL_IDS.map((k) => {
+  $('skills').classList.toggle('collapsed', skillsCollapsed);
+  $('skills').innerHTML = `<button type="button" class="panel-toggle" id="skillsToggle">${panelHotkeyLabel('Skills', 'K')}</button>
+    <div class="panel-body"><div class="skills-sp">SP ${you.unspent}</div>${SKILL_IDS.map((k) => {
     const level = skills[k];
     const pips = skillChevrons(level).map((on) => `<span class="chev ${on ? 'on' : ''}">❯</span>`).join('');
     return `<button class="skill-row" data-skill="${k}" ${you.unspent > 0 ? '' : 'disabled'}><span>${skillLabel(k as SkillId)}</span><span class="chevs">${pips}</span></button>`;
-  }).join('')}${you.alive ? '' : '<button id="respecBtn">Respec</button>'}`;
+  }).join('')}${you.alive ? '' : '<button id="respecBtn">Respec</button>'}</div>`;
+  $('skillsToggle').onclick = () => setSkillsCollapsed(toggleCollapsed(skillsCollapsed));
   $('skills').querySelectorAll('button[data-skill]').forEach((btn) => {
     (btn as HTMLButtonElement).onclick = () => ws?.send(JSON.stringify({ type: 'skill', skill: (btn as HTMLElement).dataset.skill }));
   });
   const respec = document.getElementById('respecBtn');
   if (respec) respec.onclick = () => ws?.send(JSON.stringify({ type: 'respec' }));
   renderChat();
+}
+
+function setSkillsCollapsed(collapsed: boolean): void {
+  skillsCollapsed = collapsed;
+  $('skills').classList.toggle('collapsed', skillsCollapsed);
+}
+
+function setTeamsCollapsed(collapsed: boolean): void {
+  teamsCollapsed = collapsed;
+  $('teams').classList.toggle('collapsed', teamsCollapsed);
 }
 
 function syncTeamsPanel(): void {
@@ -327,11 +342,15 @@ function renderTeams(): void {
   if (!lastSnap) return;
   const you = lastSnap.you;
   const box = $('teams');
+  box.classList.toggle('collapsed', teamsCollapsed);
+  const header = `<button type="button" class="panel-toggle" id="teamsToggle">${panelHotkeyLabel('Teams', 'T')}</button>`;
   if (!you.teamId) {
-    box.innerHTML = `<div class="team-title">Teams</div>
+    box.innerHTML = `${header}<div class="panel-body">
       <button id="teamCreate">Create Team</button>
       <div id="teamCreateRow" class="hidden"><input id="teamName" maxlength="24" placeholder="Team name" /><button id="teamCreateGo">Create</button></div>
-      <div class="team-scroll">${lastSnap.teams.map((t) => `<div class="team-line"><span>${t.name}</span><button data-join="${t.id}">Join</button></div>`).join('') || '<div class="note">No teams yet</div>'}</div>`;
+      <div class="team-scroll">${lastSnap.teams.map((t) => `<div class="team-line"><span>${t.name}</span><button data-join="${t.id}">Join</button></div>`).join('') || '<div class="note">No teams yet</div>'}</div>
+    </div>`;
+    $('teamsToggle').onclick = () => setTeamsCollapsed(toggleCollapsed(teamsCollapsed));
     $('teamCreate').onclick = () => $('teamCreateRow').classList.remove('hidden');
     const go = document.getElementById('teamCreateGo');
     if (go) go.onclick = () => ws?.send(JSON.stringify({ type: 'teamCreate', name: ($('teamName') as HTMLInputElement).value }));
@@ -341,11 +360,14 @@ function renderTeams(): void {
     return;
   }
   const team = lastSnap.teams.find((t) => t.id === you.teamId);
-  box.innerHTML = `<div class="team-title">${team?.name || 'Team'}</div>
+  box.innerHTML = `${header}<div class="panel-body">
+    <div class="team-title">${team?.name || 'Team'}</div>
     <div class="team-scroll">${(team?.members || []).map((m) => `<div>${m.name}</div>`).join('')}</div>
     <div class="team-title">Join requests</div>
     <div class="team-scroll">${(team?.pending || []).map((p) => `<div class="team-line"><span>${p.name}</span><button data-approve="${p.id}">Approve</button><button class="secondary" data-decline="${p.id}">Decline</button></div>`).join('') || '<div class="note">None</div>'}</div>
-    <button id="teamLeave" class="secondary">Leave</button>`;
+    <button id="teamLeave" class="secondary">Leave</button>
+  </div>`;
+  $('teamsToggle').onclick = () => setTeamsCollapsed(toggleCollapsed(teamsCollapsed));
   $('teamLeave').onclick = () => ws?.send(JSON.stringify({ type: 'teamLeave' }));
   box.querySelectorAll('button[data-approve]').forEach((btn) => {
     (btn as HTMLButtonElement).onclick = () => ws?.send(JSON.stringify({ type: 'teamApprove', playerId: (btn as HTMLElement).dataset.approve }));
@@ -616,6 +638,8 @@ window.addEventListener('keydown', (e) => {
     mapOpen = !mapOpen;
     $('bigmap').classList.toggle('hidden', !mapOpen);
   }
+  if (e.key.toLowerCase() === 'k' && gameOpen()) setSkillsCollapsed(toggleCollapsed(skillsCollapsed));
+  if (e.key.toLowerCase() === 't' && gameOpen()) setTeamsCollapsed(toggleCollapsed(teamsCollapsed));
   if (e.key >= '1' && e.key <= '5') ws?.send(JSON.stringify({ type: 'hotbar', slot: Number(e.key) }));
   if (e.key.toLowerCase() === 'e') ws?.send(JSON.stringify({ type: 'interact' }));
 });

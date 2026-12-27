@@ -1,31 +1,40 @@
 :root {
   --bg: #87b7e0;
-  --panel: rgba(18, 32, 28, 0.82);
+  --panel: rgba(18, 32, 28, 0.88);
+  --panel-border: #3d5a40;
   --ink: #f4f1e6;
   --accent: #e2b84a;
   --danger: #d4543c;
   --team: #4fbf7a;
+  --parchment: rgba(226, 230, 204, 0.94);
+  --parchment-ink: #111;
+  --font: "Trebuchet MS", "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; }
-html, body, #app { margin: 0; height: 100%; overflow: hidden; font-family: "Trebuchet MS", "Segoe UI", sans-serif; background: #1a2a22; color: var(--ink); }
+html, body, #app {
+  margin: 0; height: 100%; overflow: hidden;
+  font-family: var(--font); background: #1a2a22; color: var(--ink);
+}
 canvas { display: block; }
 .screen {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   background: linear-gradient(#7eb6e0, #cfe6a8 55%, #6a9a4a);
 }
 .card {
-  background: var(--panel); padding: 28px 32px; border-radius: 16px; min-width: 340px;
+  background: var(--panel); padding: 28px 32px; border-radius: 12px; min-width: 340px;
+  border: 1px solid var(--panel-border);
   box-shadow: 0 16px 40px rgba(0,0,0,.28);
+  font-family: var(--font);
 }
 .card h1 { margin: 0 0 8px; font-size: 32px; }
 .card p { margin: 0 0 16px; opacity: .9; }
 input, button, select {
-  font: inherit; border-radius: 8px; border: 0; padding: 10px 12px;
+  font: inherit; font-family: var(--font); border-radius: 8px; border: 0; padding: 10px 12px;
 }
 input { width: 100%; margin-bottom: 10px; }
 button { background: var(--accent); color: #2a220c; cursor: pointer; font-weight: 700; }
-button.secondary { background: #d9e6d2; }
-button.ghost { background: transparent; color: var(--ink); border: 1px solid rgba(255,255,255,.3); }
+button.secondary { background: #d9e6d2; color: #1c2a1c; }
+button.ghost { background: transparent; color: var(--ink); border: 1px solid rgba(214, 196, 140, .45); }
 .google-btn {
   display: inline-flex; align-items: center; gap: 8px;
   background: #fff; color: #3c4043; border: 1px solid #dadce0; font-weight: 600;
@@ -33,10 +42,11 @@ button.ghost { background: transparent; color: var(--ink); border: 1px solid rgb
 .google-btn.compact { padding: 6px 10px; font-size: 13px; }
 .gicon { width: 18px; height: 18px; display: block; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
-.hud { position: absolute; inset: 0; pointer-events: none; }
+.hud { position: absolute; inset: 0; pointer-events: none; font-family: var(--font); }
 .hud .panel { pointer-events: auto; }
 .topbar, .hotbar, .minimap-wrap, .help, .event, .skills, .teams, .chat {
   position: absolute; background: var(--panel); border-radius: 10px; padding: 8px 10px;
+  border: 1px solid var(--panel-border); font-family: var(--font); color: var(--ink);
 }
 .topbar { top: 12px; left: 12px; display: flex; gap: 12px; align-items: center; }
 .hotbar { bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
@@ -45,9 +55,17 @@ button.ghost { background: transparent; color: var(--ink); border: 1px solid rgb
 .slot.active { outline: 2px solid var(--accent); }
 .minimap-wrap { right: 12px; top: 12px; }
 .minimap-wrap canvas { width: 220px; height: 220px; background: #2d4a32; border-radius: 8px; }
-.help { left: 12px; bottom: 16px; font-size: 12px; max-width: 280px; }
+.help { left: 12px; bottom: 16px; font-size: 12px; max-width: 300px; }
 .event { left: 12px; bottom: 108px; font-size: 13px; }
 .skills { left: 12px; top: 78px; width: 236px; display: flex; flex-direction: column; gap: 4px; }
+.skills.collapsed, .teams.collapsed { width: auto; min-width: 0; padding: 6px 10px; }
+.panel-toggle {
+  width: 100%; background: transparent; color: var(--ink); font-weight: 700;
+  text-align: left; padding: 0; border: 0; border-radius: 0;
+}
+.panel-body { display: flex; flex-direction: column; gap: 4px; }
+.skills.collapsed .panel-body, .teams.collapsed .panel-body { display: none; }
+.skills-sp { font-size: 12px; opacity: .85; }
 .skill-row span:first-child { white-space: nowrap; }
 .skills-title, .team-title { font-weight: 700; margin-bottom: 4px; }
 .skill-row {
@@ -58,28 +76,37 @@ button.ghost { background: transparent; color: var(--ink); border: 1px solid rgb
 .chev { color: rgba(255,255,255,.28); margin-left: 1px; }
 .chev.on { color: #ffe08a; }
 .teams { right: 12px; bottom: 148px; width: 250px; }
-.team-scroll { max-height: 120px; overflow: auto; margin: 6px 0; }
+.team-scroll { max-height: 148px; overflow: auto; margin: 6px 0; }
 .team-line { display: flex; gap: 6px; align-items: center; justify-content: space-between; margin: 4px 0; }
 .chat {
   right: 12px; bottom: 16px; width: 250px;
-  background: rgba(255, 252, 245, 0.88); color: #111;
+  background: var(--parchment); color: var(--parchment-ink);
+  border: 1px solid #2c4634;
 }
-.chat-log { max-height: 92px; overflow: auto; font-size: 13px; margin-bottom: 6px; }
+.chat-log { max-height: 92px; overflow: auto; font-size: 13px; margin-bottom: 6px; font-family: var(--font); }
 .chat-normal { color: #111; }
 .chat-join { color: #1a4fd6; }
-.chat input { margin: 0; color: #111; background: #fff; }
-.map-card { background: #1d2a22; padding: 12px; border-radius: 12px; width: min(980px, 94vw); }
+.chat input {
+  margin: 0; color: #111; background: rgba(244, 240, 220, 0.96);
+  border: 1px solid #3d5a40; font-family: var(--font);
+}
+.map-card {
+  background: #1d2a22; padding: 12px; border-radius: 12px; width: min(980px, 94vw);
+  border: 1px solid var(--panel-border); font-family: var(--font); color: var(--ink);
+}
 .map-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 #bigmapCanvas { width: 100%; height: auto; background: #24382c; border-radius: 8px; }
 .hpbar { width: 180px; height: 12px; background: #333; border-radius: 8px; overflow: hidden; }
 .hpbar > div { height: 100%; background: #d4543c; }
 .modal {
-  position: absolute; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center;
-  pointer-events: auto;
+  position: absolute; inset: 0; background: rgba(8, 16, 12, .94); display: flex; align-items: center; justify-content: center;
+  pointer-events: auto; z-index: 5;
 }
+.modal .card { background: #12201c; }
 .hidden { display: none !important; }
 .note { font-size: 13px; opacity: .85; }
 .crosshair {
   position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px;
   border: 2px solid white; border-radius: 50%;
 }
+a { color: #d7e7b8; }
