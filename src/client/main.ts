@@ -10,7 +10,7 @@ function wsUrl(): string {
 import type { MapManifest, Skills } from '../shared/types.js';
 import { SKILL_IDS, type SkillId } from '../shared/constants.js';
 import { averageDeerPower, canShowDeerHoverName, deerSightRange, rarityNameColor } from '../shared/deerRules.js';
-import { ammoLabel, chatLineOpacity, clickPrefersInteract, escapeHtml, levelLabel, MAX_STAMINA, panelHotkeyLabel, sessionMoveHintVisible, sessionReloadHintVisible, skillChevrons, skillLabel, stepStamina, teamPanelHoldRender, toggleCollapsed } from '../shared/hudFormat.js';
+import { ammoLabel, chatLineOpacity, clickPrefersInteract, escapeHtml, levelLabel, MAX_STAMINA, panelHotkeyLabel, sessionMoveHintVisible, sessionReloadHintVisible, shouldRefreshSpawnScreen, skillChevrons, skillLabel, stepStamina, teamPanelHoldRender, toggleCollapsed } from '../shared/hudFormat.js';
 import { WEAPONS } from '../shared/weapons.js';
 import { GameAudio } from './audio.js';
 import { ChunkStreamer } from './chunks.js';
@@ -152,6 +152,7 @@ let spawnMates: { id: string; name: string; x: number; z: number }[] = [];
 let localStamina = MAX_STAMINA;
 let localStaminaDelay = 0;
 let choosingSpawn = false;
+let spawnScreenGen = 0;
 let firstSpawnDone = false;
 let sessionMoved = false;
 let shotOnce = false;
@@ -318,7 +319,10 @@ if (!createdRenderer.ok) {
         spawnMates = msg.players
           .filter((p) => p.alive && p.teamId && p.teamId === msg.you.teamId && p.id !== msg.you.id)
           .map((p) => ({ id: p.id, name: p.name, x: p.x, z: p.z }));
-        void showSpawnScreen();
+        if (shouldRefreshSpawnScreen(msg.you.alive, choosingSpawn)) {
+          choosingSpawn = true;
+          void showSpawnScreen();
+        }
       }
       const notes: string[] = [];
       for (const e of msg.events) {
@@ -370,6 +374,7 @@ if (!createdRenderer.ok) {
   }
 
   async function showSpawnScreen() {
+    const gen = ++spawnScreenGen;
     choosingSpawn = true;
     $('login').classList.add('hidden');
     $('game').classList.add('hidden');
@@ -377,6 +382,7 @@ if (!createdRenderer.ok) {
     document.exitPointerLock?.();
     const man = await ensureManifest();
     const chunks = await loadFullMap();
+    if (gen !== spawnScreenGen || !choosingSpawn) return;
     const canvas = $('spawnMap') as HTMLCanvasElement;
     drawBigMap(canvas, {
       you: { x: man.spawns[0]?.x || 0, z: man.spawns[0]?.z || 0, yaw: 0, teamId: lastSnap?.you.teamId ?? null },
@@ -422,6 +428,7 @@ if (!createdRenderer.ok) {
   }
 
   async function enterGame() {
+    spawnScreenGen += 1;
     choosingSpawn = false;
     $('spawn').classList.add('hidden');
     $('game').classList.remove('hidden');

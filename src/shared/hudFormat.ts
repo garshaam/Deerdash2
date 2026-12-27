@@ -21,6 +21,10 @@ export function teamPanelHoldRender(inputFocused: boolean, teamId: string | null
   return inputFocused && !teamId;
 }
 
+export function shouldRefreshSpawnScreen(alive: boolean, choosingSpawn: boolean): boolean {
+  return !alive && !choosingSpawn;
+}
+
 export function panelHotkeyLabel(name: string, hotkey: string): string {
   return `${name} [${hotkey}]`;
 }

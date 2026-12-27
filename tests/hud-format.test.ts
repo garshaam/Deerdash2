@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ammoLabel, escapeHtml, skillLabel, skillChevrons } from '../src/shared/hudFormat.ts';
+import { ammoLabel, escapeHtml, shouldRefreshSpawnScreen, skillLabel, skillChevrons } from '../src/shared/hudFormat.ts';
 import { heatFill } from '../src/client/minimap.ts';
 
 describe('HUD formatting', () => {
@@ -22,6 +22,12 @@ describe('HUD formatting', () => {
 
   it('escapes HTML in player-controlled chat and team names', () => {
     expect(escapeHtml(`<img src=x onerror=alert(1)>`)).toBe('&lt;img src=x onerror=alert(1)&gt;');
+  });
+
+  it('rebuilds the spawn map only when a dead player is not already choosing a spawn', () => {
+    expect(shouldRefreshSpawnScreen(false, false)).toBe(true);
+    expect(shouldRefreshSpawnScreen(false, true)).toBe(false);
+    expect(shouldRefreshSpawnScreen(true, false)).toBe(false);
   });
 
   it('leaves zero-deer heat fully clear and scales occupied cells', () => {
