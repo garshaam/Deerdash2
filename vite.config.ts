@@ -9,7 +9,6 @@ export default defineConfig({
     proxy: {
       '/health': 'http://127.0.0.1:9003',
       '/api': 'http://127.0.0.1:9003',
-      '/auth': 'http://127.0.0.1:9003',
       '/maps': 'http://127.0.0.1:9003',
       '/ws': {
         target: 'ws://127.0.0.1:9003',

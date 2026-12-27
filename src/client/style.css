@@ -44,9 +44,9 @@ button.ghost { background: transparent; color: var(--ink); border: 1px solid rgb
 .google-wrap .gis-overlay:not(.hidden) ~ .google-btn,
 .google-wrap:has(.gis-overlay:not(.hidden)) .google-btn { pointer-events: none; }
 .gis-overlay {
-  position: absolute; inset: 0; overflow: hidden; opacity: 0.02; cursor: pointer;
+  position: absolute; inset: 0; overflow: visible; opacity: 0.02; cursor: pointer;
 }
-.gis-overlay > div, .gis-overlay iframe { width: 100% !important; height: 100% !important; }
+.gis-overlay > div, .gis-overlay iframe { min-width: 100%; min-height: 100%; }
 .gicon { width: 18px; height: 18px; display: block; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .hud { position: absolute; inset: 0; pointer-events: none; font-family: var(--font); }

@@ -10,7 +10,7 @@ function wsUrl(): string {
 import type { MapManifest, Skills } from '../shared/types.js';
 import { SKILL_IDS, type SkillId } from '../shared/constants.js';
 import { averageDeerPower, rarityNameColor } from '../shared/deerRules.js';
-import { ammoLabel, chatLineOpacity, clickPrefersInteract, levelLabel, MAX_STAMINA, panelHotkeyLabel, sessionMoveHintVisible, sessionReloadHintVisible, skillChevrons, skillLabel, stepStamina, teamPanelHoldRender, toggleCollapsed } from '../shared/hudFormat.js';
+import { ammoLabel, chatLineOpacity, clickPrefersInteract, escapeHtml, levelLabel, MAX_STAMINA, panelHotkeyLabel, sessionMoveHintVisible, sessionReloadHintVisible, skillChevrons, skillLabel, stepStamina, teamPanelHoldRender, toggleCollapsed } from '../shared/hudFormat.js';
 import { WEAPONS } from '../shared/weapons.js';
 import { GameAudio } from './audio.js';
 import { ChunkStreamer } from './chunks.js';
@@ -129,8 +129,11 @@ let manifest: MapManifest | null = null;
 let streamer: ChunkStreamer | null = null;
 let googleEnabled = false;
 let googleClientId = '';
+let googleNonce = '';
+let googleClicksBound = false;
 let googleUpgradeInSession = false;
 let accountKind: 'guest' | 'google' = 'guest';
+let playerId = '';
 let localPose: Pose | null = null;
 let prevSnap: Snap | null = null;
 let snapAt = 0;
@@ -234,29 +237,38 @@ if (!createdRenderer.ok) {
     $('upgradeGis').classList.toggle('hidden', !showGisUpgrade);
   }
 
+  function mountGoogleButtons() {
+    mountGoogleButton($('googleGis'), Math.max(220, $('google').offsetWidth || 220));
+    mountGoogleButton($('upgradeGis'), Math.max(180, $('upgradeBtn').offsetWidth || 180));
+  }
+
   async function bootConfig() {
     try {
       const cfg = await (await fetch('/api/auth/config')).json();
       googleEnabled = Boolean(cfg.googleEnabled && cfg.googleClientId);
       googleClientId = cfg.googleClientId || '';
+      googleNonce = cfg.nonce || '';
       $('googleNote').textContent = googleEnabled
         ? 'Google sign-in is configured. Guests can upgrade mid-session without losing progress.'
         : 'Google sign-in activates once GOOGLE_CLIENT_ID is configured. Guest accounts work now.';
       if (googleEnabled && googleClientId) {
         await prepareGoogleSignIn(googleClientId, (idToken) => {
           void finishGoogleSignIn(idToken);
-        });
-        mountGoogleButton($('googleGis'), Math.max(220, $('google').offsetWidth));
-        mountGoogleButton($('upgradeGis'), Math.max(180, $('upgradeBtn').offsetWidth));
+        }, googleNonce);
+        mountGoogleButtons();
         $('googleGis').classList.remove('hidden');
         $('google').setAttribute('aria-hidden', 'true');
         $('upgradeBtn').setAttribute('aria-hidden', 'true');
-        $('googleGis').addEventListener('click', () => {
-          googleUpgradeInSession = false;
-        }, true);
-        $('upgradeGis').addEventListener('click', () => {
-          googleUpgradeInSession = true;
-        }, true);
+        if (!googleClicksBound) {
+          $('googleGis').addEventListener('click', () => {
+            googleUpgradeInSession = false;
+          }, true);
+          $('upgradeGis').addEventListener('click', () => {
+            googleUpgradeInSession = true;
+            document.exitPointerLock?.();
+          }, true);
+          googleClicksBound = true;
+        }
       }
       syncGoogleButtons();
     } catch {
@@ -277,6 +289,7 @@ if (!createdRenderer.ok) {
   function onMessage(msg: ServerMessage) {
     if (msg.type === 'welcome') {
       token = msg.token;
+      playerId = msg.playerId;
       localStorage.setItem(TOKEN_KEY, token);
       googleEnabled = msg.googleEnabled;
       accountKind = msg.kind;
@@ -409,6 +422,7 @@ if (!createdRenderer.ok) {
     choosingSpawn = false;
     $('spawn').classList.add('hidden');
     $('game').classList.remove('hidden');
+    if (googleEnabled && googleClientId) mountGoogleButtons();
     if (!renderer.domElement.parentElement) $('game').prepend(renderer.domElement);
     await ensureManifest();
     if (!firstSpawnDone) {
@@ -639,10 +653,10 @@ if (!createdRenderer.ok) {
     }
     const team = lastSnap.teams.find((t) => t.id === you.teamId);
     box.innerHTML = `${header}<div class="panel-body">
-      <div class="team-title">${team?.name || 'Team'}</div>
-      <div class="team-scroll">${(team?.members || []).map((m) => `<div>${m.name}</div>`).join('')}</div>
+      <div class="team-title">${escapeHtml(team?.name || 'Team')}</div>
+      <div class="team-scroll">${(team?.members || []).map((m) => `<div>${escapeHtml(m.name)}</div>`).join('')}</div>
       <div class="team-title">Join requests</div>
-      <div class="team-scroll">${(team?.pending || []).map((p) => `<div class="team-line"><span>${p.name}</span><button data-approve="${p.id}">Approve</button><button class="secondary" data-decline="${p.id}">Decline</button></div>`).join('') || '<div class="note">None</div>'}</div>
+      <div class="team-scroll">${(team?.pending || []).map((p) => `<div class="team-line"><span>${escapeHtml(p.name)}</span><button data-approve="${p.id}">Approve</button><button class="secondary" data-decline="${p.id}">Decline</button></div>`).join('') || '<div class="note">None</div>'}</div>
       <button id="teamLeave" class="secondary">Leave</button>
     </div>`;
     $('teamsToggle').onclick = () => setTeamsCollapsed(toggleCollapsed(teamsCollapsed));
@@ -665,7 +679,7 @@ if (!createdRenderer.ok) {
       .map((m) => {
         const opacity = chatLineOpacity(now - (chatSeenAt.get(m.id) || now));
         if (opacity <= 0 && !chatOpen) return '';
-        return `<div class="${m.kind === 'join' ? 'chat-join' : 'chat-normal'}" style="opacity:${opacity}">${m.kind === 'join' ? m.text : `${m.from}: ${m.text}`}</div>`;
+        return `<div class="${m.kind === 'join' ? 'chat-join' : 'chat-normal'}" style="opacity:${opacity}">${m.kind === 'join' ? escapeHtml(m.text) : `${escapeHtml(m.from)}: ${escapeHtml(m.text)}`}</div>`;
       })
       .join('');
   }
@@ -891,17 +905,22 @@ if (!createdRenderer.ok) {
   async function finishGoogleSignIn(idToken: string) {
     try {
       const upgradeInSession = googleUpgradeInSession;
-      const result = await postGoogleIdToken(idToken, upgradeInSession ? token || undefined : undefined);
+      const result = await postGoogleIdToken(idToken, token || undefined, googleNonce || undefined);
+      const switchedAccount = Boolean(playerId && result.playerId !== playerId);
       token = result.token;
+      playerId = result.playerId;
       localStorage.setItem(TOKEN_KEY, token);
       accountKind = 'google';
       syncGoogleButtons();
-      if (!upgradeInSession || !ws || ws.readyState !== WebSocket.OPEN) {
+      void bootConfig();
+      if (!upgradeInSession || switchedAccount || !ws || ws.readyState !== WebSocket.OPEN) {
+        if (ws && ws.readyState === WebSocket.OPEN) ws.close();
         connect(result.name);
       } else {
         $('who').textContent = result.name;
       }
     } catch (err) {
+      void bootConfig();
       alert(err instanceof Error ? err.message : 'Google sign-in failed');
     }
   }

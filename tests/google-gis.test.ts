@@ -232,9 +232,17 @@ describe('Google auth HTTP endpoints', () => {
     expect(res.status).toBeGreaterThanOrEqual(400);
   });
 
+  async function issueNonce(): Promise<string> {
+    const cfg = await fetch(`http://127.0.0.1:${port}/api/auth/config`);
+    const body = (await cfg.json()) as { nonce?: string };
+    expect(body.nonce).toBeTruthy();
+    return body.nonce!;
+  }
+
   it('upgrades the active guest in place and sets an HTTP-only session cookie', async () => {
     stubJwks();
     const guest = createGuest('Popup Guest');
+    const nonce = await issueNonce();
     const idToken = makeGoogleJwt(
       {
         aud: CLIENT_ID,
@@ -242,13 +250,14 @@ describe('Google auth HTTP endpoints', () => {
         exp: Math.floor(Date.now() / 1000) + 600,
         sub: 'popup-sub-1',
         name: 'Popup Deer',
+        nonce,
       },
       pem,
     );
     const res = await fetch(`http://127.0.0.1:${port}/api/auth/google`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken, sessionToken: guest.sessionToken }),
+      body: JSON.stringify({ idToken, sessionToken: guest.sessionToken, nonce }),
     });
     expect(res.status).toBe(200);
     const cookie = res.headers.get('set-cookie') || '';
@@ -279,6 +288,7 @@ describe('Google auth HTTP endpoints', () => {
     ws.send(JSON.stringify({ type: 'spawn', spawnId: 'cowy-mooey' }));
     await new Promise((r) => setTimeout(r, 200));
 
+    const nonce = await issueNonce();
     const idToken = makeGoogleJwt(
       {
         aud: CLIENT_ID,
@@ -286,13 +296,14 @@ describe('Google auth HTTP endpoints', () => {
         exp: Math.floor(Date.now() / 1000) + 600,
         sub: 'live-sub-1',
         name: 'Live Google',
+        nonce,
       },
       pem,
     );
     const res = await fetch(`http://127.0.0.1:${port}/api/auth/google`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken, sessionToken: welcome!.token }),
+      body: JSON.stringify({ idToken, sessionToken: welcome!.token, nonce }),
     });
     expect(res.status).toBe(200);
     expect(ws.readyState).toBe(WebSocket.OPEN);
@@ -301,6 +312,98 @@ describe('Google auth HTTP endpoints', () => {
     const snap = [...messages].reverse().find((m) => m.type === 'snapshot') as { you?: { name: string } } | undefined;
     expect(snap?.you?.name).toBe('Live Google');
     ws.close();
+  });
+
+  it('signs into an existing Google account instead of stealing its identity', async () => {
+    stubJwks();
+    const firstNonce = await issueNonce();
+    const firstToken = makeGoogleJwt(
+      {
+        aud: CLIENT_ID,
+        iss: 'https://accounts.google.com',
+        exp: Math.floor(Date.now() / 1000) + 600,
+        sub: 'shared-google-sub',
+        name: 'Saved Google',
+        nonce: firstNonce,
+      },
+      pem,
+    );
+    const created = await fetch(`http://127.0.0.1:${port}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: firstToken, nonce: firstNonce }),
+    });
+    expect(created.status).toBe(200);
+    const saved = (await created.json()) as { playerId: string; token: string };
+
+    const guest = createGuest('Collision Guest');
+    const nonce = await issueNonce();
+    const idToken = makeGoogleJwt(
+      {
+        aud: CLIENT_ID,
+        iss: 'https://accounts.google.com',
+        exp: Math.floor(Date.now() / 1000) + 600,
+        sub: 'shared-google-sub',
+        name: 'Saved Google',
+        nonce,
+      },
+      pem,
+    );
+    const res = await fetch(`http://127.0.0.1:${port}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken, sessionToken: guest.sessionToken, nonce }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { playerId: string; token: string };
+    expect(body.playerId).toBe(saved.playerId);
+    expect(findById(saved.playerId)?.googleSub).toBe('shared-google-sub');
+    expect(findById(guest.id)?.googleSub).toBeNull();
+    expect(findById(guest.id)?.kind).toBe('guest');
+  });
+
+  it('rejects a Google ID token whose nonce does not match the issued nonce', async () => {
+    stubJwks();
+    const nonce = await issueNonce();
+    const idToken = makeGoogleJwt(
+      {
+        aud: CLIENT_ID,
+        iss: 'https://accounts.google.com',
+        exp: Math.floor(Date.now() / 1000) + 600,
+        sub: 'nonce-sub',
+        nonce: 'wrong-nonce',
+      },
+      pem,
+    );
+    const res = await fetch(`http://127.0.0.1:${port}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken, nonce }),
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it('sets the Secure cookie flag when the request is HTTPS', async () => {
+    stubJwks();
+    const nonce = await issueNonce();
+    const idToken = makeGoogleJwt(
+      {
+        aud: CLIENT_ID,
+        iss: 'https://accounts.google.com',
+        exp: Math.floor(Date.now() / 1000) + 600,
+        sub: 'secure-sub',
+        name: 'Secure Deer',
+        nonce,
+      },
+      pem,
+    );
+    const res = await fetch(`http://127.0.0.1:${port}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-Proto': 'https' },
+      body: JSON.stringify({ idToken, nonce }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie') || '').toMatch(/Secure/i);
   });
 });
 

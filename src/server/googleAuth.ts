@@ -1,12 +1,9 @@
-import { createPublicKey, createVerify } from 'node:crypto';
+import { createPublicKey, createVerify, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
-  createGoogleAccount,
-  findByGoogleSub,
-  findByToken,
   googleClientId,
   googleEnabled,
-  upgradeToGoogle,
+  resolveGoogleLogin,
   type Account,
 } from './accounts.js';
 
@@ -17,6 +14,8 @@ export type GoogleClaims = {
   sub?: string;
   name?: string;
   email?: string;
+  nonce?: string;
+  azp?: string;
 };
 
 type Jwk = { kid?: string; kty: string; n: string; e: string; alg?: string };
@@ -30,6 +29,26 @@ export function assertGoogleClaims(payload: GoogleClaims, clientId: string, now 
   if (!Number.isFinite(exp) || exp <= now) throw new Error('Google ID token expired');
   if (!payload.sub) throw new Error('Google ID token missing subject');
   return { ...payload, exp, sub: payload.sub };
+}
+
+const googleNonces = new Map<string, number>();
+const NONCE_TTL_MS = 10 * 60 * 1000;
+
+export function issueGoogleNonce(): string {
+  const now = Date.now();
+  for (const [nonce, expiresAt] of googleNonces) {
+    if (expiresAt <= now) googleNonces.delete(nonce);
+  }
+  const nonce = randomBytes(16).toString('hex');
+  googleNonces.set(nonce, now + NONCE_TTL_MS);
+  return nonce;
+}
+
+export function consumeGoogleNonce(nonce: string | undefined, claimNonce: string | undefined): void {
+  if (!nonce || !claimNonce || nonce !== claimNonce) throw new Error('Google ID token nonce mismatch');
+  const expiresAt = googleNonces.get(nonce);
+  googleNonces.delete(nonce);
+  if (!expiresAt || expiresAt <= Date.now()) throw new Error('Google ID token nonce mismatch');
 }
 
 function b64urlJson<T>(part: string): T {
@@ -66,8 +85,13 @@ export async function verifyGoogleIdToken(idToken: string, clientId = googleClie
   const payload = b64urlJson<GoogleClaims>(parts[1]);
   if (header.alg && header.alg !== 'RS256') throw new Error('Google ID token algorithm mismatch');
   try {
-    const keys = await fetchJwks();
-    const jwk = header.kid ? keys.find((k) => k.kid === header.kid) : keys[0];
+    let keys = await fetchJwks();
+    let jwk = header.kid ? keys.find((k) => k.kid === header.kid) : keys[0];
+    if (!jwk && header.kid) {
+      resetGoogleJwksCache();
+      keys = await fetchJwks();
+      jwk = keys.find((k) => k.kid === header.kid);
+    }
     if (!jwk) throw new Error('No matching Google JWKS key');
     const key = createPublicKey({ key: jwk, format: 'jwk' });
     const verifier = createVerify('RSA-SHA256');
@@ -83,13 +107,31 @@ export async function verifyGoogleIdToken(idToken: string, clientId = googleClie
   }
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
+function readBody(req: IncomingMessage, limit = 16_384): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+    let size = 0;
+    req.on('data', (c) => {
+      const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+      size += buf.length;
+      if (size > limit) {
+        reject(new Error('Request body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(buf);
+    });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
+}
+
+function requestIsHttps(req: IncomingMessage): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return proto === 'https';
 }
 
 export function readCookie(req: IncomingMessage, name: string): string | null {
@@ -102,8 +144,8 @@ export function readCookie(req: IncomingMessage, name: string): string | null {
   return null;
 }
 
-export function sessionCookie(token: string): string {
-  return `deerdash2_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax`;
+export function sessionCookie(token: string, secure = false): string {
+  return `deerdash2_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax${secure ? '; Secure' : ''}`;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, cookie?: string): void {
@@ -117,6 +159,7 @@ export function handleAuthConfig(_req: IncomingMessage, res: ServerResponse): vo
   sendJson(res, 200, {
     googleEnabled: googleEnabled(),
     googleClientId: googleClientId(),
+    nonce: googleEnabled() ? issueGoogleNonce() : null,
   });
 }
 
@@ -129,9 +172,9 @@ export async function handleGoogleIdToken(
     sendJson(res, 400, { error: 'Google sign-in activates once GOOGLE_CLIENT_ID is configured. Guest accounts work now.' });
     return;
   }
-  let parsed: { idToken?: string; sessionToken?: string };
+  let parsed: { idToken?: string; sessionToken?: string; nonce?: string };
   try {
-    parsed = JSON.parse(await readBody(req)) as { idToken?: string; sessionToken?: string };
+    parsed = JSON.parse(await readBody(req)) as { idToken?: string; sessionToken?: string; nonce?: string };
   } catch {
     sendJson(res, 400, { error: 'Bad JSON' });
     return;
@@ -142,20 +185,15 @@ export async function handleGoogleIdToken(
   }
   try {
     const claims = await verifyGoogleIdToken(parsed.idToken);
+    consumeGoogleNonce(parsed.nonce, claims.nonce);
     const session = parsed.sessionToken || readCookie(req, 'deerdash2_session') || '';
-    const current = session ? findByToken(session) : null;
-    let account: Account;
-    if (current) {
-      account = upgradeToGoogle(current.id, claims.sub, claims.name);
-    } else {
-      account = findByGoogleSub(claims.sub) || createGoogleAccount(claims.sub, claims.name);
-    }
+    const account = resolveGoogleLogin(session || null, claims.sub, claims.name);
     onLinked?.(account);
     sendJson(
       res,
       200,
       { token: account.sessionToken, name: account.displayName, kind: account.kind, playerId: account.id },
-      sessionCookie(account.sessionToken),
+      sessionCookie(account.sessionToken, requestIsHttps(req)),
     );
   } catch (err) {
     sendJson(res, 401, { error: err instanceof Error ? err.message : 'Google sign-in failed' });

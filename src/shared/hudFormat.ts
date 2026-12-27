@@ -67,3 +67,12 @@ export function sessionMoveHintVisible(state: { firstSpawnDone: boolean; moved: 
 export function sessionReloadHintVisible(state: { shotOnce: boolean; reloadedOnce: boolean }): boolean {
   return state.shotOnce && !state.reloadedOnce;
 }
+
+export function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}

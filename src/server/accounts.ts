@@ -126,14 +126,22 @@ export function upgradeToGoogle(accountId: string, googleSub: string, displayNam
   const current = findById(accountId);
   if (!current) throw new Error('Account not found');
   if (existing && existing.id !== accountId) {
-    // Keep progress on the active guest session by linking google to this account if the other is empty-ish.
-    db.prepare('UPDATE accounts SET google_sub = NULL WHERE id = ?').run(existing.id);
+    throw new Error('Google account already linked');
   }
   current.kind = 'google';
   current.googleSub = googleSub;
   if (displayName) current.displayName = displayName.slice(0, 24);
   saveAccount(current);
   return current;
+}
+
+export function resolveGoogleLogin(sessionToken: string | null, googleSub: string, displayName?: string): Account {
+  const existing = findByGoogleSub(googleSub);
+  if (existing) return existing;
+  const current = sessionToken ? findByToken(sessionToken) : null;
+  if (current?.kind === 'guest') return upgradeToGoogle(current.id, googleSub, displayName);
+  if (current?.kind === 'google' && current.googleSub === googleSub) return current;
+  return createGoogleAccount(googleSub, displayName);
 }
 
 export function unspentPoints(account: Account): number {

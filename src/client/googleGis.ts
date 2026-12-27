@@ -7,6 +7,7 @@ type GisApi = {
         callback: (resp: GisCredential) => void;
         ux_mode?: 'popup' | 'redirect';
         auto_select?: boolean;
+        nonce?: string;
       }) => void;
       renderButton: (parent: HTMLElement, opts: Record<string, unknown>) => void;
       prompt: () => void;
@@ -31,13 +32,16 @@ export function loadGis(): Promise<void> {
     script.src = 'https://accounts.google.com/gsi/client';
     script.async = true;
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Could not load Google Identity Services'));
+    script.onerror = () => {
+      gisReady = null;
+      reject(new Error('Could not load Google Identity Services'));
+    };
     document.head.appendChild(script);
   });
   return gisReady;
 }
 
-export async function prepareGoogleSignIn(clientId: string, onToken: (idToken: string) => void): Promise<void> {
+export async function prepareGoogleSignIn(clientId: string, onToken: (idToken: string) => void, nonce?: string): Promise<void> {
   await loadGis();
   if (!window.google?.accounts?.id) throw new Error('Google Identity Services is unavailable');
   credentialHandler = onToken;
@@ -45,6 +49,7 @@ export async function prepareGoogleSignIn(clientId: string, onToken: (idToken: s
     client_id: clientId,
     ux_mode: 'popup',
     auto_select: false,
+    nonce,
     callback: (resp) => {
       if (resp.credential) credentialHandler?.(resp.credential);
     },
@@ -65,14 +70,18 @@ export function mountGoogleButton(parent: HTMLElement, width = 220): void {
   });
 }
 
-export async function postGoogleIdToken(idToken: string, sessionToken?: string): Promise<{ token: string; name: string; kind: string }> {
+export async function postGoogleIdToken(
+  idToken: string,
+  sessionToken?: string,
+  nonce?: string,
+): Promise<{ token: string; name: string; kind: string; playerId: string }> {
   const res = await fetch('/api/auth/google', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
-    body: JSON.stringify({ idToken, sessionToken }),
+    body: JSON.stringify({ idToken, sessionToken, nonce }),
   });
-  const body = (await res.json()) as { token?: string; name?: string; kind?: string; error?: string };
-  if (!res.ok || !body.token) throw new Error(body.error || 'Google sign-in failed');
-  return { token: body.token, name: body.name || 'Google Deer', kind: body.kind || 'google' };
+  const body = (await res.json()) as { token?: string; name?: string; kind?: string; playerId?: string; error?: string };
+  if (!res.ok || !body.token || !body.playerId) throw new Error(body.error || 'Google sign-in failed');
+  return { token: body.token, name: body.name || 'Google Deer', kind: body.kind || 'google', playerId: body.playerId };
 }

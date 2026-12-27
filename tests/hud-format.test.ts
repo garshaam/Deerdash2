@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ammoLabel, skillLabel, skillChevrons } from '../src/shared/hudFormat.ts';
+import { ammoLabel, escapeHtml, skillLabel, skillChevrons } from '../src/shared/hudFormat.ts';
 import { heatFill } from '../src/client/minimap.ts';
 
 describe('HUD formatting', () => {
@@ -18,6 +18,10 @@ describe('HUD formatting', () => {
     expect(skillLabel('deerDamage')).toBe('Deer Damage');
     expect(skillLabel('lootLuck')).toBe('Loot Luck');
     expect(skillChevrons(2, 5)).toEqual([true, true, false, false, false]);
+  });
+
+  it('escapes HTML in player-controlled chat and team names', () => {
+    expect(escapeHtml(`<img src=x onerror=alert(1)>`)).toBe('&lt;img src=x onerror=alert(1)&gt;');
   });
 
   it('leaves zero-deer heat fully clear and scales occupied cells', () => {
