@@ -1,0 +1,55 @@
+:root {
+  --bg: #87b7e0;
+  --panel: rgba(18, 32, 28, 0.82);
+  --ink: #f4f1e6;
+  --accent: #e2b84a;
+  --danger: #d4543c;
+  --team: #4fbf7a;
+}
+* { box-sizing: border-box; }
+html, body, #app { margin: 0; height: 100%; overflow: hidden; font-family: "Trebuchet MS", "Segoe UI", sans-serif; background: #1a2a22; color: var(--ink); }
+canvas { display: block; }
+.screen {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(#7eb6e0, #cfe6a8 55%, #6a9a4a);
+}
+.card {
+  background: var(--panel); padding: 28px 32px; border-radius: 16px; min-width: 340px;
+  box-shadow: 0 16px 40px rgba(0,0,0,.28);
+}
+.card h1 { margin: 0 0 8px; font-size: 32px; }
+.card p { margin: 0 0 16px; opacity: .9; }
+input, button, select {
+  font: inherit; border-radius: 8px; border: 0; padding: 10px 12px;
+}
+input { width: 100%; margin-bottom: 10px; }
+button { background: var(--accent); color: #2a220c; cursor: pointer; font-weight: 700; }
+button.secondary { background: #d9e6d2; }
+button.ghost { background: transparent; color: var(--ink); border: 1px solid rgba(255,255,255,.3); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+.hud { position: absolute; inset: 0; pointer-events: none; }
+.hud .panel { pointer-events: auto; }
+.topbar, .hotbar, .minimap-wrap, .help, .skills, .teams {
+  position: absolute; background: var(--panel); border-radius: 10px; padding: 8px 10px;
+}
+.topbar { top: 12px; left: 12px; display: flex; gap: 12px; align-items: center; }
+.hotbar { bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
+.slot { width: 72px; text-align: center; background: rgba(255,255,255,.08); border-radius: 8px; padding: 6px; }
+.slot.active { outline: 2px solid var(--accent); }
+.minimap-wrap { right: 12px; top: 12px; }
+.minimap-wrap canvas { width: 220px; height: 220px; background: #2d4a32; border-radius: 8px; }
+.help { left: 12px; bottom: 16px; font-size: 12px; max-width: 280px; }
+.skills { left: 12px; top: 72px; }
+.teams { right: 12px; bottom: 16px; width: 240px; }
+.hpbar { width: 180px; height: 12px; background: #333; border-radius: 8px; overflow: hidden; }
+.hpbar > div { height: 100%; background: #d4543c; }
+.modal {
+  position: absolute; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center;
+  pointer-events: auto;
+}
+.hidden { display: none !important; }
+.note { font-size: 13px; opacity: .85; }
+.crosshair {
+  position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px;
+  border: 2px solid white; border-radius: 50%;
+}

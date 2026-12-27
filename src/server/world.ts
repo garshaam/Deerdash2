@@ -1,0 +1,824 @@
+import { randomUUID } from 'node:crypto';
+import {
+  CHEST_RESPAWN_MS,
+  DEER_RESPAWN_MS,
+  GRAVITY,
+  JUMP_SPEED,
+  MAX_PLAYERS,
+  PLAYER_HEIGHT,
+  SPRINT_SPEED,
+  TICK_DT,
+  WALK_SPEED,
+  type SkillId,
+  type WeaponId,
+} from '../shared/constants.js';
+import { canDamagePlayer } from '../shared/combat.js';
+import { computeHitDamage } from '../shared/combat.js';
+import { isInsideEnterable, pointInPolygon, resolveMovement } from '../shared/collision.js';
+import {
+  ALL_DEER_TYPES,
+  DEER_DEFS,
+  canRespawnAt,
+  deerMaxHp,
+  pickDeerType,
+  pickRarity,
+  taserAttractsDeer,
+} from '../shared/deerRules.js';
+import { chunkCoord, dist } from '../shared/geo.js';
+import {
+  allocateSkill,
+  applyDeathPenalty,
+  applyLogoffPenalty,
+  canRespec,
+  emptySkills,
+  levelFromXp,
+  maxHpFromSkills,
+  moveSpeedMul,
+  reloadMul,
+  respecSkills,
+  skillPointsForLevel,
+  spentSkillPoints,
+  xpFromDeer,
+} from '../shared/progression.js';
+import type { GameEvent, ServerMessage } from '../shared/protocol.js';
+import type { HeatCell, PublicDeer, PublicPlayer, Skills } from '../shared/types.js';
+import { WEAPONS } from '../shared/weapons.js';
+import { findById, saveAccount, unspentPoints, type Account } from './accounts.js';
+import { MapStore } from './mapStore.js';
+
+export type InputState = {
+  seq: number;
+  mx: number;
+  mz: number;
+  yaw: number;
+  pitch: number;
+  sprint: boolean;
+  jump: boolean;
+  fire: boolean;
+  reload: boolean;
+};
+
+type LivePlayer = {
+  id: string;
+  accountId: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  vy: number;
+  yaw: number;
+  pitch: number;
+  hp: number;
+  maxHp: number;
+  xp: number;
+  skills: Skills;
+  teamId: string | null;
+  formerTeamId: string | null;
+  leftTeamAt: number | null;
+  weapon: WeaponId;
+  rarity: 'common' | 'magic' | 'rare' | 'unique';
+  mag: number;
+  ammo: number;
+  hotbar: (WeaponId | null)[];
+  lastFire: number;
+  reloadingUntil: number;
+  lastHitBy: string | null;
+  alive: boolean;
+  needsSpawn: boolean;
+  input: InputState;
+  events: GameEvent[];
+};
+
+type LiveDeer = {
+  id: string;
+  type: (typeof ALL_DEER_TYPES)[number];
+  rarity: 'common' | 'magic' | 'rare' | 'unique';
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  hotspot: boolean;
+  homeX: number;
+  homeZ: number;
+  state: string;
+  slamUntil: number;
+  lastAttack: number;
+  aggroUntil: number;
+  deadUntil: number;
+  level: number;
+};
+
+type LiveProj = {
+  id: string;
+  owner: string;
+  ownerKind: 'player' | 'deer';
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  damage: number;
+  weapon?: WeaponId;
+  ttl: number;
+  vsPlayer: boolean;
+};
+
+type Chest = { id: string; x: number; z: number; readyAt: number };
+
+type Team = { id: string; name: string; members: Set<string> };
+
+const emptyInput = (): InputState => ({
+  seq: 0,
+  mx: 0,
+  mz: 0,
+  yaw: 0,
+  pitch: 0,
+  sprint: false,
+  jump: false,
+  fire: false,
+  reload: false,
+});
+
+export class World {
+  map: MapStore;
+  players = new Map<string, LivePlayer>();
+  deer = new Map<string, LiveDeer>();
+  projectiles = new Map<string, LiveProj>();
+  chests = new Map<string, Chest>();
+  teams = new Map<string, Team>();
+  tick = 0;
+  now = Date.now();
+
+  constructor(map = new MapStore()) {
+    this.map = map;
+    this.seedDeer();
+    this.seedChests();
+    const spawn = this.map.defaultSpawn();
+    for (const c of this.map.chunksAround(spawn.x, spawn.z, 4)) {
+      this.seededChunks.add(`${c.cx}_${c.cz}`);
+    }
+  }
+
+  playerCount(): number {
+    return this.players.size;
+  }
+
+  addPlayer(account: Account): LivePlayer | { error: string } {
+    if (this.players.size >= MAX_PLAYERS) return { error: 'Server is full (100 players).' };
+    const skills = { ...emptySkills(), ...account.skills };
+    const maxHp = maxHpFromSkills(skills);
+    const spawn = this.map.defaultSpawn();
+    const start = this.outsideIfInside(account.x || spawn.x, account.z || spawn.z);
+    const p: LivePlayer = {
+      id: account.id,
+      accountId: account.id,
+      name: account.displayName,
+      x: start.x,
+      y: 0,
+      z: start.z,
+      vy: 0,
+      yaw: 0,
+      pitch: 0,
+      hp: Math.min(account.hp || maxHp, maxHp),
+      maxHp,
+      xp: account.xp,
+      skills,
+      teamId: account.teamId,
+      formerTeamId: null,
+      leftTeamAt: null,
+      weapon: 'basic_pistol',
+      rarity: 'common',
+      mag: WEAPONS.basic_pistol.magSize,
+      ammo: 999,
+      hotbar: ['basic_pistol', null, null, null, null],
+      lastFire: 0,
+      reloadingUntil: 0,
+      lastHitBy: null,
+      alive: (account.hp || maxHp) > 0,
+      needsSpawn: true,
+      input: emptyInput(),
+      events: [],
+    };
+    this.players.set(p.id, p);
+    if (p.teamId) {
+      const t = this.teams.get(p.teamId) || { id: p.teamId, name: 'Team', members: new Set<string>() };
+      t.members.add(p.id);
+      this.teams.set(t.id, t);
+    }
+    return p;
+  }
+
+  removePlayer(id: string, logoff: boolean): void {
+    const p = this.players.get(id);
+    if (!p) return;
+    if (logoff) {
+      const pen = applyLogoffPenalty(p.xp, p.hp, p.maxHp);
+      p.xp = pen.xp;
+    }
+    this.persist(p);
+    if (p.teamId) this.teams.get(p.teamId)?.members.delete(p.id);
+    this.players.delete(id);
+  }
+
+  persist(p: LivePlayer): void {
+    const acc = findById(p.accountId);
+    if (!acc) return;
+    acc.xp = p.xp;
+    acc.hp = p.hp;
+    acc.maxHp = p.maxHp;
+    acc.x = p.x;
+    acc.z = p.z;
+    acc.y = p.y;
+    acc.skills = p.skills;
+    acc.teamId = p.teamId;
+    acc.displayName = p.name;
+    saveAccount(acc);
+  }
+
+  persistAll(): void {
+    for (const p of this.players.values()) this.persist(p);
+  }
+
+  setInput(id: string, input: InputState): void {
+    const p = this.players.get(id);
+    if (p) p.input = input;
+  }
+
+  spawnPlayer(id: string, spawnId?: string, teammateId?: string): void {
+    const p = this.players.get(id);
+    if (!p) return;
+    if (teammateId) {
+      const mate = this.players.get(teammateId);
+      if (mate && p.teamId && mate.teamId === p.teamId) {
+        p.x = mate.x + 2;
+        p.z = mate.z + 2;
+      }
+    } else {
+      const spawn = this.map.manifest.spawns.find((s) => s.id === spawnId) || this.map.defaultSpawn();
+      const placed = this.outsideIfInside(spawn.x, spawn.z);
+      p.x = placed.x;
+      p.z = placed.z;
+    }
+    p.y = 0;
+    p.hp = p.maxHp;
+    p.alive = true;
+    p.needsSpawn = false;
+    p.weapon = 'basic_pistol';
+    p.hotbar[0] = 'basic_pistol';
+    p.mag = WEAPONS.basic_pistol.magSize;
+  }
+
+  setHotbar(id: string, slot: number): void {
+    const p = this.players.get(id);
+    if (!p || slot < 0 || slot > 4) return;
+    const w = p.hotbar[slot];
+    if (w) {
+      p.weapon = w;
+      p.mag = Math.min(p.mag, WEAPONS[w].magSize);
+    }
+  }
+
+  interact(id: string): void {
+    const p = this.players.get(id);
+    if (!p || !p.alive) return;
+    for (const chest of this.chests.values()) {
+      if (this.now < chest.readyAt) continue;
+      if (dist(p.x, p.z, chest.x, chest.z) > 3.2) continue;
+      chest.readyAt = this.now + CHEST_RESPAWN_MS;
+      this.giveLoot(p, Math.random() < 0.35 + p.skills.lootLuck * 0.04);
+      p.events.push({ kind: 'loot', text: 'Opened a chest' });
+      return;
+    }
+    if (p.hp < p.maxHp) {
+      p.hp = Math.min(p.maxHp, p.hp + 25);
+      p.events.push({ kind: 'loot', text: 'Used a bandage' });
+    }
+  }
+
+  allocSkill(id: string, skill: SkillId): void {
+    const p = this.players.get(id);
+    if (!p) return;
+    const unspent = Math.max(0, skillPointsForLevel(levelFromXp(p.xp)) - spentSkillPoints(p.skills));
+    const next = allocateSkill(p.skills, skill, unspent);
+    if (!next) return;
+    p.skills = next.skills;
+    p.maxHp = maxHpFromSkills(p.skills);
+  }
+
+  respec(id: string): void {
+    const p = this.players.get(id);
+    if (!p || !canRespec(p.alive)) return;
+    const r = respecSkills(levelFromXp(p.xp));
+    p.skills = r.skills;
+    p.maxHp = maxHpFromSkills(p.skills);
+  }
+
+  createTeam(id: string, name: string): void {
+    const p = this.players.get(id);
+    if (!p) return;
+    if (p.teamId) this.leaveTeam(id);
+    const team: Team = { id: randomUUID(), name: name.slice(0, 24) || 'Herd', members: new Set([id]) };
+    this.teams.set(team.id, team);
+    p.teamId = team.id;
+  }
+
+  joinTeam(id: string, teamId: string): void {
+    const p = this.players.get(id);
+    const team = this.teams.get(teamId);
+    if (!p || !team) return;
+    if (p.teamId) this.leaveTeam(id);
+    team.members.add(id);
+    p.teamId = team.id;
+  }
+
+  leaveTeam(id: string): void {
+    const p = this.players.get(id);
+    if (!p || !p.teamId) return;
+    const team = this.teams.get(p.teamId);
+    p.formerTeamId = p.teamId;
+    p.leftTeamAt = this.now;
+    team?.members.delete(id);
+    if (team) {
+      for (const mid of team.members) {
+        this.players.get(mid)?.events.push({
+          kind: 'teamWarn',
+          text: `${p.name} left the team. No friendly fire for 60s.`,
+        });
+      }
+      if (team.members.size === 0) this.teams.delete(team.id);
+    }
+    p.teamId = null;
+  }
+
+  step(): void {
+    this.tick++;
+    this.now = Date.now();
+    for (const p of this.players.values()) this.stepPlayer(p);
+    for (const d of this.deer.values()) this.stepDeer(d);
+    for (const proj of [...this.projectiles.values()]) this.stepProj(proj);
+    if (this.tick % 20 === 0) this.ensurePopulation();
+    if (this.tick % 40 === 0) this.persistAll();
+  }
+
+  private seededChunks = new Set<string>();
+
+  private ensurePopulation(): void {
+    for (const p of this.players.values()) {
+      for (const c of this.map.chunksAround(p.x, p.z, 3)) {
+        const key = `${c.cx}_${c.cz}`;
+        if (this.seededChunks.has(key)) continue;
+        this.seededChunks.add(key);
+        for (const a of c.deerAnchors) this.spawnDeerAt(a.x, a.z, a.hotspot, a.minLevel);
+        for (const ch of c.chests) {
+          if (!this.chests.has(ch.id)) this.chests.set(ch.id, { ...ch, readyAt: 0 });
+        }
+      }
+    }
+  }
+
+  snapshotFor(id: string): ServerMessage | null {
+    const you = this.players.get(id);
+    if (!you) return null;
+    const { cx, cz } = chunkCoord(you.x, you.z, this.map.manifest.chunkSize);
+    const players: PublicPlayer[] = [];
+    for (const p of this.players.values()) {
+      const pc = chunkCoord(p.x, p.z, this.map.manifest.chunkSize);
+      if (Math.abs(pc.cx - cx) > 2 || Math.abs(pc.cz - cz) > 2) continue;
+      players.push(this.publicPlayer(p));
+    }
+    const deer: PublicDeer[] = [];
+    const heatMap = new Map<string, number>();
+    for (const d of this.deer.values()) {
+      if (d.hp <= 0) continue;
+      const dc = chunkCoord(d.x, d.z, this.map.manifest.chunkSize);
+      heatMap.set(`${dc.cx}_${dc.cz}`, (heatMap.get(`${dc.cx}_${dc.cz}`) || 0) + 1);
+      if (Math.abs(dc.cx - cx) > 2 || Math.abs(dc.cz - cz) > 2) continue;
+      deer.push({
+        id: d.id,
+        type: d.type,
+        rarity: d.rarity,
+        x: d.x,
+        y: d.y,
+        z: d.z,
+        yaw: d.yaw,
+        hp: d.hp,
+        maxHp: d.maxHp,
+        state: d.state,
+      });
+    }
+    const heat: HeatCell[] = [...heatMap.entries()].map(([k, density]) => {
+      const [hx, hz] = k.split('_').map(Number);
+      return { cx: hx, cz: hz, density };
+    });
+    const events = you.events.splice(0, you.events.length);
+    const inside = this.map.buildingsAround(you.x, you.z).find((b) => isInsideEnterable(you.x, you.z, b));
+    return {
+      type: 'snapshot',
+      t: this.now,
+      you: {
+        ...this.publicPlayer(you),
+        xp: you.xp,
+        level: levelFromXp(you.xp),
+        unspent: Math.max(0, skillPointsForLevel(levelFromXp(you.xp)) - spentSkillPoints(you.skills)),
+        skills: you.skills,
+        ammo: you.ammo,
+        mag: you.mag,
+        hotbar: you.hotbar,
+        lastHitBy: you.lastHitBy,
+        insideBuildingId: inside?.id ?? null,
+      },
+      players,
+      deer,
+      projectiles: [...this.projectiles.values()]
+        .filter((pr) => dist(pr.x, pr.z, you.x, you.z) < 180)
+        .map((pr) => ({ id: pr.id, x: pr.x, y: pr.y, z: pr.z, kind: pr.weapon || 'bolt' })),
+      heat,
+      teams: [...this.teams.values()].map((t) => ({ id: t.id, name: t.name, members: [...t.members] })),
+      events,
+    };
+  }
+
+  needSpawnMessage(id: string): ServerMessage {
+    const p = this.players.get(id);
+    const teammates = p?.teamId
+      ? [...this.players.values()]
+          .filter((o) => o.teamId === p.teamId && o.id !== p.id && o.alive)
+          .map((o) => ({ id: o.id, name: o.name }))
+      : [];
+    return { type: 'needSpawn', spawns: this.map.manifest.spawns, teammates };
+  }
+
+  private outsideIfInside(x: number, z: number): { x: number; z: number } {
+    for (const b of this.map.buildingsAround(x, z, 1)) {
+      if (!pointInPolygon(x, z, b.pts)) continue;
+      if (b.doorway) {
+        return { x: b.doorway.x + b.doorway.nx * 12, z: b.doorway.z + b.doorway.nz * 12 };
+      }
+      const c = b.pts[0];
+      return { x: c[0] - 6, z: c[1] - 6 };
+    }
+    return { x, z };
+  }
+
+  private publicPlayer(p: LivePlayer): PublicPlayer {
+    const c = chunkCoord(p.x, p.z, this.map.manifest.chunkSize);
+    return {
+      id: p.id,
+      name: p.name,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      yaw: p.yaw,
+      hp: p.hp,
+      maxHp: p.maxHp,
+      teamId: p.teamId,
+      weapon: p.weapon,
+      alive: p.alive,
+      cx: c.cx,
+      cz: c.cz,
+    };
+  }
+
+  private stepPlayer(p: LivePlayer): void {
+    if (!p.alive) return;
+    const input = p.input;
+    p.yaw = input.yaw;
+    p.pitch = input.pitch;
+    const speed = (input.sprint ? SPRINT_SPEED : WALK_SPEED) * moveSpeedMul(p.skills);
+    let mx = input.mx;
+    let mz = input.mz;
+    const len = Math.hypot(mx, mz);
+    if (len > 1) {
+      mx /= len;
+      mz /= len;
+    }
+    const sin = Math.sin(p.yaw);
+    const cos = Math.cos(p.yaw);
+    const wx = mx * cos + mz * sin;
+    const wz = -mx * sin + mz * cos;
+    const nx = p.x + wx * speed * TICK_DT;
+    const nz = p.z + wz * speed * TICK_DT;
+    const buildings = this.map.buildingsAround(p.x, p.z, 1);
+    const resolved = resolveMovement(p.x, p.z, nx, nz, buildings);
+    p.x = resolved.x;
+    p.z = resolved.z;
+    if (input.jump && p.y <= 0.01) p.vy = JUMP_SPEED;
+    p.vy -= GRAVITY * TICK_DT;
+    p.y = Math.max(0, p.y + p.vy * TICK_DT);
+    if (p.y === 0) p.vy = 0;
+
+    const def = WEAPONS[p.weapon];
+    if (input.reload && this.now >= p.reloadingUntil) {
+      p.reloadingUntil = this.now + def.reloadMs * reloadMul(p.skills);
+    }
+    if (this.now >= p.reloadingUntil && p.reloadingUntil > 0 && p.mag < def.magSize) {
+      if (def.infiniteAmmo) p.mag = def.magSize;
+      else {
+        const need = def.magSize - p.mag;
+        const take = Math.min(need, p.ammo);
+        p.mag += take;
+        p.ammo -= take;
+      }
+      p.reloadingUntil = 0;
+    }
+    if (input.fire && this.now - p.lastFire >= def.fireMs && this.now >= p.reloadingUntil) {
+      if (p.mag <= 0) {
+        p.reloadingUntil = this.now + def.reloadMs * reloadMul(p.skills);
+      } else {
+        p.mag -= 1;
+        p.lastFire = this.now;
+        this.firePlayer(p);
+      }
+    }
+  }
+
+  private firePlayer(p: LivePlayer): void {
+    const def = WEAPONS[p.weapon];
+    const yaw = p.yaw + (Math.random() - 0.5) * def.spread;
+    const pitch = p.pitch;
+    const speed = def.projectileSpeed;
+    const dirx = Math.sin(yaw) * Math.cos(pitch);
+    const diry = Math.sin(pitch);
+    const dirz = Math.cos(yaw) * Math.cos(pitch);
+    const proj: LiveProj = {
+      id: randomUUID(),
+      owner: p.id,
+      ownerKind: 'player',
+      x: p.x,
+      y: p.y + PLAYER_HEIGHT * 0.7,
+      z: p.z,
+      vx: dirx * speed,
+      vy: diry * speed,
+      vz: dirz * speed,
+      damage: computeHitDamage({ weapon: p.weapon, rarity: p.rarity, vsPlayer: false, deerDamageSkill: p.skills.deerDamage }),
+      weapon: p.weapon,
+      ttl: def.range / speed,
+      vsPlayer: false,
+    };
+    this.projectiles.set(proj.id, proj);
+    if (def.attractsDeer) {
+      for (const d of this.deer.values()) {
+        if (d.hp <= 0) continue;
+        if (taserAttractsDeer(d.x, d.z, p.x, p.z, def.deerAttractRadius)) {
+          d.aggroUntil = this.now + 8000;
+          d.state = 'aggro';
+        }
+      }
+    }
+  }
+
+  private stepDeer(d: LiveDeer): void {
+    if (d.hp <= 0) {
+      if (this.now >= d.deadUntil) this.respawnDeer(d);
+      return;
+    }
+    const def = DEER_DEFS[d.type];
+    let target: LivePlayer | null = null;
+    let best = d.aggroUntil > this.now ? 90 : 38;
+    for (const p of this.players.values()) {
+      if (!p.alive) continue;
+      const dd = dist(d.x, d.z, p.x, p.z);
+      if (dd < best) {
+        best = dd;
+        target = p;
+      }
+    }
+    if (!target) {
+      d.state = 'idle';
+      d.x += Math.sin(this.tick / 30 + d.homeX) * 0.05;
+      d.z += Math.cos(this.tick / 34 + d.homeZ) * 0.05;
+      d.y = 0;
+      return;
+    }
+    d.yaw = Math.atan2(target.x - d.x, target.z - d.z);
+    if (d.type === 'helicop') {
+      if (d.state !== 'slam' && best < 22) {
+        d.state = 'fly';
+        d.y = Math.min(10, d.y + 8 * TICK_DT);
+      }
+      if (d.state === 'fly' && d.y >= 9) {
+        d.state = 'slam';
+        d.slamUntil = this.now + 400;
+      }
+      if (d.state === 'slam') {
+        d.y = Math.max(0, d.y - 22 * TICK_DT);
+        d.x += Math.sin(d.yaw) * def.speed * 1.4 * TICK_DT;
+        d.z += Math.cos(d.yaw) * def.speed * 1.4 * TICK_DT;
+        if (d.y <= 0.05) {
+          for (const p of this.players.values()) {
+            if (p.alive && dist(d.x, d.z, p.x, p.z) < 6) this.hurtPlayer(p, def.damage, d.id);
+          }
+          d.state = 'chase';
+        }
+        return;
+      }
+    }
+    if (def.ranged && best < 32 && best > 8) {
+      d.state = 'shoot';
+      if (this.now - d.lastAttack > 1100) {
+        d.lastAttack = this.now;
+        const speed = d.type === 'magical' ? 28 : 34;
+        this.projectiles.set(randomUUID(), {
+          id: randomUUID(),
+          owner: d.id,
+          ownerKind: 'deer',
+          x: d.x,
+          y: 1.4,
+          z: d.z,
+          vx: Math.sin(d.yaw) * speed,
+          vy: 0,
+          vz: Math.cos(d.yaw) * speed,
+          damage: def.damage,
+          ttl: 1.6,
+          vsPlayer: true,
+        });
+      }
+    } else {
+      d.state = 'chase';
+      d.x += Math.sin(d.yaw) * def.speed * TICK_DT;
+      d.z += Math.cos(d.yaw) * def.speed * TICK_DT;
+      d.y = Math.max(0, d.y - 6 * TICK_DT);
+      if (best < def.radius + 0.9 && this.now - d.lastAttack > 800) {
+        d.lastAttack = this.now;
+        this.hurtPlayer(target, def.damage, d.id);
+      }
+    }
+  }
+
+  private stepProj(pr: LiveProj): void {
+    pr.x += pr.vx * TICK_DT;
+    pr.y += pr.vy * TICK_DT;
+    pr.z += pr.vz * TICK_DT;
+    pr.ttl -= TICK_DT;
+    if (pr.ttl <= 0 || pr.y < 0) {
+      this.projectiles.delete(pr.id);
+      return;
+    }
+    if (pr.ownerKind === 'player') {
+      const owner = this.players.get(pr.owner);
+      for (const d of this.deer.values()) {
+        if (d.hp <= 0) continue;
+        if (dist(pr.x, pr.z, d.x, d.z) < DEER_DEFS[d.type].radius + 0.5 && Math.abs(pr.y - (d.y + 1)) < 2) {
+          d.hp -= pr.damage;
+          this.projectiles.delete(pr.id);
+          if (d.hp <= 0 && owner) this.killDeer(owner, d);
+          return;
+        }
+      }
+      for (const p of this.players.values()) {
+        if (!owner || p.id === owner.id || !p.alive) continue;
+        if (!canDamagePlayer(owner, p, this.now)) continue;
+        if (dist(pr.x, pr.z, p.x, p.z) < 0.8 && Math.abs(pr.y - (p.y + 1)) < 1.6) {
+          const dmg = computeHitDamage({
+            weapon: pr.weapon || 'basic_pistol',
+            rarity: owner.rarity,
+            vsPlayer: true,
+          });
+          this.hurtPlayer(p, dmg, owner.id);
+          this.projectiles.delete(pr.id);
+          return;
+        }
+      }
+    } else {
+      for (const p of this.players.values()) {
+        if (!p.alive) continue;
+        if (dist(pr.x, pr.z, p.x, p.z) < 0.8) {
+          this.hurtPlayer(p, pr.damage, pr.owner);
+          this.projectiles.delete(pr.id);
+          return;
+        }
+      }
+    }
+  }
+
+  private hurtPlayer(p: LivePlayer, amount: number, fromId: string): void {
+    if (!p.alive) return;
+    p.hp -= amount;
+    if (this.players.has(fromId)) p.lastHitBy = fromId;
+    p.events.push({ kind: 'hit', target: p.id, amount });
+    if (p.hp <= 0) this.killPlayer(p);
+  }
+
+  private killPlayer(p: LivePlayer): void {
+    p.alive = false;
+    p.hp = 0;
+    p.needsSpawn = true;
+    const pen = applyDeathPenalty(p.xp);
+    p.xp = pen.xp;
+    p.events.push({ kind: 'death' });
+    this.persist(p);
+  }
+
+  private killDeer(p: LivePlayer, d: LiveDeer): void {
+    d.hp = 0;
+    d.deadUntil = this.now + DEER_RESPAWN_MS;
+    const gain = xpFromDeer(d.rarity, d.level);
+    const before = levelFromXp(p.xp);
+    p.xp += gain;
+    const after = levelFromXp(p.xp);
+    p.events.push({ kind: 'kill', deerType: d.type, rarity: d.rarity });
+    if (after > before) p.events.push({ kind: 'level', level: after });
+    if (Math.random() < 0.45 + p.skills.lootLuck * 0.05) this.giveLoot(p, d.rarity !== 'common');
+  }
+
+  private giveLoot(p: LivePlayer, fancy: boolean): void {
+    const roll = Math.random();
+    if (roll < 0.35) {
+      p.hp = Math.min(p.maxHp, p.hp + (fancy ? 50 : 25));
+      p.events.push({ kind: 'loot', text: fancy ? 'Medkit' : 'Bandage' });
+      return;
+    }
+    const weapons: WeaponId[] = ['heavy_pistol', 'lever_rifle', 'bow', 'taser'];
+    const w = weapons[Math.floor(Math.random() * weapons.length)];
+    const slot = p.hotbar.findIndex((h, i) => i > 0 && !h);
+    const idx = slot === -1 ? 1 + Math.floor(Math.random() * 4) : slot;
+    p.hotbar[idx] = w;
+    p.ammo += 18;
+    p.rarity = fancy ? (Math.random() < 0.2 ? 'unique' : Math.random() < 0.5 ? 'rare' : 'magic') : 'common';
+    p.events.push({ kind: 'loot', text: WEAPONS[w].name });
+  }
+
+  private seedDeer(): void {
+    const spawn = this.map.defaultSpawn();
+    const chunks = this.map.chunksAround(spawn.x, spawn.z, 4);
+    let n = 0;
+    for (const c of chunks) {
+      for (const a of c.deerAnchors) {
+        if (n > 80) return;
+        this.spawnDeerAt(a.x, a.z, a.hotspot, a.minLevel);
+        n++;
+      }
+    }
+  }
+
+  private seedChests(): void {
+    const spawn = this.map.defaultSpawn();
+    for (const c of this.map.chunksAround(spawn.x, spawn.z, 4)) {
+      for (const ch of c.chests) this.chests.set(ch.id, { ...ch, readyAt: 0 });
+    }
+  }
+
+  private spawnDeerAt(x: number, z: number, hotspot: boolean, minLevel: number): void {
+    const type = pickDeerType(Math.random, hotspot);
+    const rarity = pickRarity(Math.random, hotspot, 0);
+    const hp = deerMaxHp(type, rarity, hotspot);
+    const id = randomUUID();
+    this.deer.set(id, {
+      id,
+      type,
+      rarity,
+      x,
+      y: 0,
+      z,
+      yaw: 0,
+      hp,
+      maxHp: hp,
+      hotspot,
+      homeX: x,
+      homeZ: z,
+      state: 'idle',
+      slamUntil: 0,
+      lastAttack: 0,
+      aggroUntil: 0,
+      deadUntil: 0,
+      level: minLevel + (hotspot ? 3 : 0),
+    });
+  }
+
+  private respawnDeer(d: LiveDeer): void {
+    const players = [...this.players.values()].map((p) => ({ x: p.x, z: p.z }));
+    let x = d.homeX;
+    let z = d.homeZ;
+    if (!d.hotspot) {
+      for (let i = 0; i < 12; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = 60 + Math.random() * 80;
+        const nx = d.homeX + Math.cos(ang) * rad;
+        const nz = d.homeZ + Math.sin(ang) * rad;
+        if (canRespawnAt(nx, nz, players, false)) {
+          x = nx;
+          z = nz;
+          break;
+        }
+      }
+      if (!canRespawnAt(x, z, players, false) && players.length) {
+        d.deadUntil = this.now + 4000;
+        return;
+      }
+    }
+    d.x = x;
+    d.z = z;
+    d.y = 0;
+    d.hp = d.maxHp;
+    d.state = 'idle';
+  }
+}
+
+export function playerUnspent(account: Account): number {
+  return unspentPoints(account);
+}
+
+void pointInPolygon;
