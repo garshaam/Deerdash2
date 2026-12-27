@@ -61,7 +61,7 @@ button.ghost { background: transparent; color: var(--ink); border: 1px solid rgb
 .ammo { margin-top: 2px; opacity: .9; font-variant-numeric: tabular-nums; }
 .slot.active { outline: 2px solid var(--accent); }
 .minimap-wrap { right: 12px; top: 12px; }
-.minimap-wrap canvas { width: 220px; height: 220px; background: #2d4a32; border-radius: 8px; }
+.minimap-wrap canvas { width: 220px; height: 220px; background: #2d4a32; border-radius: 8px; image-rendering: auto; }
 .minimap-m {
   position: absolute; right: 16px; bottom: 14px; font-size: 11px; font-weight: 700;
   background: rgba(18,32,28,.82); padding: 1px 5px; border-radius: 4px;
@@ -101,7 +101,8 @@ button.ghost { background: transparent; color: var(--ink); border: 1px solid rgb
   border: 1px solid #3d5a40; font-family: var(--font); pointer-events: auto;
 }
 .map-card {
-  background: #1d2a22; padding: 12px; border-radius: 12px; width: min(980px, 94vw);
+  background: #1d2a22; padding: 12px; border-radius: 12px;
+  width: min(74vh, 68vw); max-width: calc(100vw - 64px); max-height: calc(100vh - 64px);
   border: 1px solid var(--panel-border); font-family: var(--font); color: var(--ink);
 }
 .map-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
@@ -113,7 +114,10 @@ button.ghost { background: transparent; color: var(--ink); border: 1px solid rgb
 .staminabar > div { height: 100%; background: #7dcea0; }
 .stamina-meta { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; opacity: .9; }
 .run-icon { width: 14px; height: 14px; display: block; }
-.spawn-map-wrap { width: min(1140px, 96vw); color: var(--ink); }
+.spawn-map-wrap {
+  width: min(74vh, 68vw); max-width: calc(100vw - 64px); max-height: calc(100vh - 48px);
+  color: var(--ink);
+}
 .spawn-map-wrap h1 { margin: 0 0 6px; }
 .spawn-map-stage { position: relative; }
 #spawnMap { width: 100%; height: auto; background: #24382c; border-radius: 12px; border: 1px solid var(--panel-border); }

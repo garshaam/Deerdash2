@@ -34,6 +34,7 @@ export const DEER_TYPES = [
   'magical',
   'fast',
   'big_slow',
+  'robo',
 ] as const;
 export type DeerType = (typeof DEER_TYPES)[number];
 

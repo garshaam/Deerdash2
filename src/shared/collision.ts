@@ -113,6 +113,50 @@ export function resolveMovement(
   return { x: px, z: pz };
 }
 
+const buildingBounds = new WeakMap<BuildingFeature, { minX: number; maxX: number; minZ: number; maxZ: number }>();
+
+function boundsOf(building: BuildingFeature): { minX: number; maxX: number; minZ: number; maxZ: number } {
+  const cached = buildingBounds.get(building);
+  if (cached) return cached;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const [px, pz] of building.pts) {
+    minX = Math.min(minX, px);
+    maxX = Math.max(maxX, px);
+    minZ = Math.min(minZ, pz);
+    maxZ = Math.max(maxZ, pz);
+  }
+  const box = { minX, maxX, minZ, maxZ };
+  buildingBounds.set(building, box);
+  return box;
+}
+
+export function deerHitsBuilding(
+  x: number,
+  z: number,
+  y: number,
+  radius: number,
+  building: BuildingFeature,
+): boolean {
+  if (y >= building.height + 0.8) return false;
+  const box = boundsOf(building);
+  const pad = radius + 0.35;
+  if (x < box.minX - pad || x > box.maxX + pad || z < box.minZ - pad || z > box.maxZ + pad) return false;
+  if (pointInPolygon(x, z, building.pts)) return true;
+  const pts = building.pts;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const hit = distToSegment(x, z, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+    if (hit.dist < radius + 0.35) return true;
+  }
+  return false;
+}
+
+export function deerSpawnClear(x: number, z: number, radius: number, buildings: BuildingFeature[]): boolean {
+  return buildings.every((b) => !deerHitsBuilding(x, z, 0, radius, b));
+}
+
 export function isInsideEnterable(x: number, z: number, building: BuildingFeature): boolean {
   return building.enterable && pointInPolygon(x, z, building.pts);
 }

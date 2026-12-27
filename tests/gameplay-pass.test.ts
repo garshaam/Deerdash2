@@ -99,11 +99,11 @@ describe('gameplay and UI pass', () => {
   });
 
   it('drains stamina while sprinting and regenerates otherwise', () => {
-    const drained = stepStamina(100, true, true, 0.5);
-    expect(drained).toBeLessThan(100);
-    const regen = stepStamina(drained, false, true, 0.5);
-    expect(regen).toBeGreaterThan(drained);
-    expect(stepStamina(0, true, true, 0.2)).toBe(0);
+    const drained = stepStamina(100, true, true, 0.5, 0);
+    expect(drained.stamina).toBeLessThan(100);
+    const regen = stepStamina(drained.stamina, false, true, 0.6, 0);
+    expect(regen.stamina).toBeGreaterThan(drained.stamina);
+    expect(stepStamina(0, true, true, 0.2, 0).stamina).toBe(0);
   });
 
   it('fades old chat lines and shows session hints only until used', () => {

@@ -3,8 +3,8 @@
   "name": "Mequon Madness",
   "bbox": {
     "south": 43.2,
-    "west": -88.125,
-    "north": 43.328,
+    "west": -88.02875,
+    "north": 43.264,
     "east": -87.85
   },
   "scale": 1.5,
@@ -53,7 +53,7 @@
     { "id": "cowy-mooey", "label": "Cowy Mooey", "lat": 43.2204608, "lon": -87.9845844 },
     { "id": "zoomy-stop-south", "label": "Zoomy Stop", "lat": 43.2062291, "lon": -87.9714765 },
     { "id": "highland-mequon", "label": "Highland & Port", "lat": 43.2365, "lon": -87.9598 },
-    { "id": "grafton-north", "label": "Grafton North", "lat": 43.3194, "lon": -87.953 }
+    { "id": "moo-mercy", "label": "Moo Mercy Hospital", "lat": 43.25668, "lon": -87.92613 }
   ],
   "landmarks": [
     { "label": "Lake Michigan", "kind": "water" },

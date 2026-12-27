@@ -9,7 +9,7 @@ function wsUrl(): string {
 }
 import type { MapManifest, Skills } from '../shared/types.js';
 import { SKILL_IDS, type SkillId } from '../shared/constants.js';
-import { averageDeerPower, rarityNameColor } from '../shared/deerRules.js';
+import { averageDeerPower, canShowDeerHoverName, deerSightRange, rarityNameColor } from '../shared/deerRules.js';
 import { ammoLabel, chatLineOpacity, clickPrefersInteract, escapeHtml, levelLabel, MAX_STAMINA, panelHotkeyLabel, sessionMoveHintVisible, sessionReloadHintVisible, skillChevrons, skillLabel, stepStamina, teamPanelHoldRender, toggleCollapsed } from '../shared/hudFormat.js';
 import { WEAPONS } from '../shared/weapons.js';
 import { GameAudio } from './audio.js';
@@ -150,6 +150,7 @@ let fullMapChunks: MapChunk[] | null = null;
 let spawnChoices: { id: string; label: string; x: number; z: number }[] = [];
 let spawnMates: { id: string; name: string; x: number; z: number }[] = [];
 let localStamina = MAX_STAMINA;
+let localStaminaDelay = 0;
 let choosingSpawn = false;
 let firstSpawnDone = false;
 let sessionMoved = false;
@@ -387,13 +388,15 @@ if (!createdRenderer.ok) {
     const markers = $('spawnMarkers');
     markers.innerHTML = '';
     const origin = man.spawns[0] || { x: 0, z: 0 };
+    const mapCssW = canvas.clientWidth || 1;
+    const mapCssH = canvas.clientHeight || 1;
     for (const s of spawnChoices.length ? spawnChoices : man.spawns) {
       const pt = bigMapPoint(canvas, chunks, s.x, s.z, man.chunkSize);
       const power = averageDeerPower(s.x, s.z, origin, man.worldSize);
       const btn = document.createElement('button');
       btn.className = 'spawn-marker';
-      btn.style.left = `${(pt.x / canvas.width) * 100}%`;
-      btn.style.top = `${(pt.y / canvas.height) * 100}%`;
+      btn.style.left = `${(pt.x / mapCssW) * 100}%`;
+      btn.style.top = `${(pt.y / mapCssH) * 100}%`;
       btn.innerHTML = `<span class="spawn-pin"></span><span class="spawn-label">${s.label}</span><span class="spawn-power">Pwr ${power.toFixed(1)}</span>`;
       btn.onclick = () => {
         ws?.send(JSON.stringify({ type: 'spawn', spawnId: s.id }));
@@ -405,8 +408,8 @@ if (!createdRenderer.ok) {
       const pt = bigMapPoint(canvas, chunks, t.x, t.z, man.chunkSize);
       const btn = document.createElement('button');
       btn.className = 'spawn-marker mate';
-      btn.style.left = `${(pt.x / canvas.width) * 100}%`;
-      btn.style.top = `${(pt.y / canvas.height) * 100}%`;
+      btn.style.left = `${(pt.x / mapCssW) * 100}%`;
+      btn.style.top = `${(pt.y / mapCssH) * 100}%`;
       btn.innerHTML = `<span class="spawn-pin mate"></span><span class="spawn-label">${t.name}</span>`;
       btn.onclick = () => {
         ws?.send(JSON.stringify({ type: 'spawn', teammateId: t.id }));
@@ -541,11 +544,18 @@ if (!createdRenderer.ok) {
     const hover = aimedDeerId();
     const now = Date.now();
     const bits: string[] = [];
+    const px = localPose?.x ?? lastSnap.you.x;
+    const pz = localPose?.z ?? lastSnap.you.z;
     for (const d of lastSnap.deer) {
       const mesh = deerMeshes.get(d.id);
       if (!mesh) continue;
       const showHp = (deerHurtAt.get(d.id) || 0) + 4000 > performance.now() || d.hurtUntil > now;
-      const showName = hover === d.id || showHp;
+      const showName = canShowDeerHoverName({
+        dist: Math.hypot(d.x - px, d.z - pz),
+        sight: deerSightRange(d.type),
+        hurt: showHp,
+        hovering: hover === d.id,
+      });
       if (!showHp && !showName) continue;
       const pos = mesh.position.clone();
       pos.y += 2.1;
@@ -864,7 +874,9 @@ if (!createdRenderer.ok) {
       });
     }
     const moving = keys.has('w') || keys.has('a') || keys.has('s') || keys.has('d');
-    localStamina = stepStamina(localStamina, keys.has('shift') && localStamina > 1, moving, dt);
+    const staminaStep = stepStamina(localStamina, keys.has('shift') && localStamina > 1, moving, dt, localStaminaDelay);
+    localStamina = staminaStep.stamina;
+    localStaminaDelay = staminaStep.delayLeftMs;
     sendInput();
     syncMeshes();
     syncLoot();

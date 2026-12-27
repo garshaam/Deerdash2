@@ -16,8 +16,11 @@ export function makePlayerMesh(color = 0x3d6ea8): THREE.Group {
 export function makeDeerMesh(type: DeerType, rarity: Rarity): THREE.Group {
   const def = DEER_DEFS[type];
   const g = new THREE.Group();
-  const scale = type === 'destroyer' ? 1.8 : type === 'big_slow' ? 1.45 : type === 'fast' ? 0.85 : 1;
-  const mat = new THREE.MeshLambertMaterial({ color: def.color });
+  const scale = type === 'destroyer' ? 1.8 : type === 'big_slow' ? 1.45 : type === 'robo' ? 1.15 : type === 'fast' ? 0.85 : 1;
+  const mat = new THREE.MeshLambertMaterial({
+    color: def.color,
+    emissive: type === 'robo' ? 0x1a242c : 0x000000,
+  });
   const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.7, 1.4), mat);
   body.position.y = 0.85;
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.5), mat);
@@ -28,8 +31,8 @@ export function makeDeerMesh(type: DeerType, rarity: Rarity): THREE.Group {
     leg.position.set(x, 0.35, z);
     g.add(leg);
   }
-  const antlerMat = new THREE.MeshLambertMaterial({ color: 0xe8dcc0 });
-  const antL = new THREE.Mesh(new THREE.ConeGeometry(0.08, type === 'helicop' ? 0.9 : 0.5, 5), antlerMat);
+  const antlerMat = new THREE.MeshLambertMaterial({ color: type === 'robo' ? 0xc5ced6 : 0xe8dcc0 });
+  const antL = new THREE.Mesh(new THREE.ConeGeometry(0.08, type === 'helicop' ? 0.9 : type === 'robo' ? 0.7 : 0.5, 5), antlerMat);
   const antR = antL.clone();
   antL.position.set(-0.16, 1.55, 0.8);
   antR.position.set(0.16, 1.55, 0.8);
@@ -47,6 +50,16 @@ export function makeDeerMesh(type: DeerType, rarity: Rarity): THREE.Group {
     const orb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 6, 6), new THREE.MeshLambertMaterial({ color: 0xc9a0ff }));
     orb.position.set(0, 1.7, 0.8);
     g.add(orb);
+  }
+  if (type === 'robo') {
+    const visor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.34, 0.1, 0.08),
+      new THREE.MeshBasicMaterial({ color: 0x39f0ff }),
+    );
+    visor.position.set(0, 1.24, 1.04);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.18, 1.2), new THREE.MeshLambertMaterial({ color: 0x5d6770 }));
+    plate.position.y = 1.12;
+    g.add(visor, plate);
   }
   if (rarity !== 'common') {
     const aura = new THREE.Mesh(

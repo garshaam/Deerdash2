@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { heatFill, placeMinimapLabels } from '../src/client/minimap.ts';
+import {
+  MINIMAP_CSS_SIZE,
+  MINIMAP_LEGACY_VIEW_SCALE,
+  MINIMAP_VIEW_SCALE,
+  heatFill,
+  minimapWorldSpan,
+  placeMinimapLabels,
+  roadStrokeWidth,
+} from '../src/client/minimap.ts';
 
 describe('minimap labels and heat', () => {
   it('keeps nearby fake-name labels from stacking on the same pixels', () => {
@@ -20,5 +28,18 @@ describe('minimap labels and heat', () => {
     expect(fill).toMatch(/^rgba\(255, 36, 28,/);
     const alpha = Number(fill.slice(fill.lastIndexOf(',') + 1, -1));
     expect(alpha).toBeGreaterThan(0.35);
+  });
+
+  it('zooms the HUD minimap about 2–2.5× closer than the old overview', () => {
+    const zoom = MINIMAP_VIEW_SCALE / MINIMAP_LEGACY_VIEW_SCALE;
+    expect(zoom).toBeGreaterThanOrEqual(2);
+    expect(zoom).toBeLessThanOrEqual(2.5);
+    expect(minimapWorldSpan(MINIMAP_CSS_SIZE)).toBeLessThan(2500);
+    expect(minimapWorldSpan(MINIMAP_CSS_SIZE)).toBeGreaterThan(1600);
+  });
+
+  it('keeps HUD roads thick enough to stay solid instead of speckled', () => {
+    expect(roadStrokeWidth(4, MINIMAP_VIEW_SCALE)).toBeGreaterThanOrEqual(2.4);
+    expect(roadStrokeWidth(40, MINIMAP_VIEW_SCALE)).toBeGreaterThan(roadStrokeWidth(4, MINIMAP_VIEW_SCALE));
   });
 });

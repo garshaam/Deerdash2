@@ -11,8 +11,8 @@ import {
 import { WEAPONS } from '../src/shared/weapons.ts';
 
 describe('deer spawning, types, taser, PvP rules', () => {
-  it('defines all 7 deer types', () => {
-    expect(ALL_DEER_TYPES).toEqual(['rabid', 'helicop', 'destroyer', 'ranged', 'magical', 'fast', 'big_slow']);
+  it('defines all 8 deer types', () => {
+    expect(ALL_DEER_TYPES).toEqual(['rabid', 'helicop', 'destroyer', 'ranged', 'magical', 'fast', 'big_slow', 'robo']);
     const seen = new Set(Array.from({ length: 400 }, (_, i) => pickDeerType(() => (i % 100) / 100, i % 2 === 0)));
     for (const t of ALL_DEER_TYPES) expect(seen.has(t)).toBe(true);
   });

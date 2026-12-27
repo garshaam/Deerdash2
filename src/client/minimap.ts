@@ -3,6 +3,11 @@ import type { HeatCell, MapChunk, PublicPlayer } from '../shared/types.js';
 
 export type MinimapLabel = { name: string; x: number; y: number; priority: number };
 
+export const MINIMAP_CSS_SIZE = 220;
+export const MINIMAP_LEGACY_VIEW_SCALE = 0.045;
+/** CSS pixels per world unit. 2.44× tighter than the old 0.045 overview. */
+export const MINIMAP_VIEW_SCALE = 0.11;
+
 export function heatFill(density: number): string {
   if (density <= 0) return 'rgba(255, 36, 28, 0)';
   const alpha = Math.min(0.62, 0.18 + density * 0.07);
@@ -19,24 +24,22 @@ export function placeMinimapLabels(labels: MinimapLabel[], minDist: number): Min
   return kept;
 }
 
+export function minimapWorldSpan(cssSize = MINIMAP_CSS_SIZE, viewScale = MINIMAP_VIEW_SCALE): number {
+  return cssSize / viewScale;
+}
+
+export function roadStrokeWidth(roadWidth: number, viewScale: number): number {
+  const scaled = Math.max(0, roadWidth) * viewScale;
+  const floor = viewScale >= 0.08 ? 2.6 : 1.7;
+  return Math.max(floor, scaled);
+}
+
 type MapView = {
   you: { x: number; z: number; yaw: number; teamId: string | null };
   players: PublicPlayer[];
   chunks: MapChunk[];
   heat: HeatCell[];
 };
-
-const cache = {
-  key: '',
-  canvas: null as HTMLCanvasElement | null,
-  minX: 0,
-  minZ: 0,
-  scale: 0.2,
-};
-
-function chunkKey(chunks: MapChunk[]): string {
-  return chunks.map((c) => `${c.cx}_${c.cz}`).sort().join('|');
-}
 
 export function chunkWorldBounds(chunks: MapChunk[], chunkSize = 1024): { minX: number; minZ: number; maxX: number; maxZ: number } {
   let minX = Infinity;
@@ -53,71 +56,82 @@ export function chunkWorldBounds(chunks: MapChunk[], chunkSize = 1024): { minX: 
   return { minX, minZ, maxX, maxZ };
 }
 
-function rebuildStaticLayer(chunks: MapChunk[], chunkSize = 1024): void {
-  const key = `${chunkSize}:${chunkKey(chunks)}`;
-  if (cache.canvas && cache.key === key) return;
-  const bounds = chunkWorldBounds(chunks, chunkSize);
-  let { minX, minZ, maxX, maxZ } = bounds;
-  if (!Number.isFinite(minX)) {
-    minX = 0;
-    minZ = 0;
-    maxX = 1024;
-    maxZ = 1024;
-  }
-  const scale = 0.18;
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.ceil((maxX - minX) * scale));
-  canvas.height = Math.max(1, Math.ceil((maxZ - minZ) * scale));
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  ctx.fillStyle = '#2f5a34';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const tx = (x: number) => (x - minX) * scale;
-  const tz = (z: number) => (maxZ - z) * scale;
+export function mapCanvasCssSize(canvas: HTMLCanvasElement): { w: number; h: number } {
+  const rect = typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : { width: 0, height: 0 };
+  const w = rect.width || canvas.clientWidth || MINIMAP_CSS_SIZE;
+  const h = rect.height || canvas.clientHeight || MINIMAP_CSS_SIZE;
+  return { w: Math.max(1, w), h: Math.max(1, h) };
+}
 
+function mapDpr(): number {
+  const raw = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  return Math.max(1, Math.min(2.5, raw));
+}
+
+function beginMapDraw(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
+  const { w, h } = mapCanvasCssSize(canvas);
+  const dpr = mapDpr();
+  const bw = Math.max(1, Math.round(w * dpr));
+  const bh = Math.max(1, Math.round(h * dpr));
+  if (canvas.width !== bw || canvas.height !== bh) {
+    canvas.width = bw;
+    canvas.height = bh;
+  }
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  return { ctx, w, h };
+}
+
+function drawWorldFeatures(
+  ctx: CanvasRenderingContext2D,
+  chunks: MapChunk[],
+  tx: (x: number) => number,
+  tz: (z: number) => number,
+  viewScale: number,
+): void {
   for (const chunk of chunks) {
     ctx.strokeStyle = '#3d6ea8';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = '#2f78b5';
     for (const water of chunk.water) {
+      if (!water.pts.length) continue;
       ctx.beginPath();
       water.pts.forEach((p, i) => (i ? ctx.lineTo(tx(p[0]), tz(p[1])) : ctx.moveTo(tx(p[0]), tz(p[1]))));
       if (water.closed) {
-        ctx.fillStyle = '#2f78b5';
+        ctx.closePath();
         ctx.fill();
-      } else ctx.stroke();
+      } else {
+        ctx.lineWidth = Math.max(2.2, 8 * viewScale);
+        ctx.stroke();
+      }
     }
+  }
+
+  for (const chunk of chunks) {
+    for (const b of chunk.buildings) {
+      if (b.pts.length < 3) continue;
+      ctx.beginPath();
+      b.pts.forEach((p, i) => (i ? ctx.lineTo(tx(p[0]), tz(p[1])) : ctx.moveTo(tx(p[0]), tz(p[1]))));
+      ctx.closePath();
+      ctx.fillStyle = b.enterable ? '#ffe08a' : '#d9d0b4';
+      ctx.fill();
+    }
+  }
+
+  for (const chunk of chunks) {
     ctx.strokeStyle = '#efe6cf';
-    ctx.lineWidth = 2.2;
     for (const road of chunk.roads) {
+      if (road.pts.length < 2) continue;
+      ctx.lineWidth = roadStrokeWidth(road.width || 6, viewScale);
       ctx.beginPath();
       road.pts.forEach((p, i) => (i ? ctx.lineTo(tx(p[0]), tz(p[1])) : ctx.moveTo(tx(p[0]), tz(p[1]))));
       ctx.stroke();
     }
-    for (const b of chunk.buildings) {
-      const cx = b.pts.reduce((s, p) => s + p[0], 0) / b.pts.length;
-      const cz = b.pts.reduce((s, p) => s + p[1], 0) / b.pts.length;
-      ctx.fillStyle = b.enterable ? '#ffe08a' : '#d9d0b4';
-      ctx.fillRect(tx(cx) - 1.5, tz(cz) - 1.5, 3, 3);
-    }
   }
-  cache.key = key;
-  cache.canvas = canvas;
-  cache.minX = minX;
-  cache.minZ = minZ;
-  cache.scale = scale;
-  void maxZ;
-}
-
-function drawCached(ctx: CanvasRenderingContext2D, you: { x: number; z: number }, w: number, h: number, viewScale: number): void {
-  if (!cache.canvas) return;
-  const srcScale = cache.scale;
-  const worldW = w / viewScale;
-  const worldH = h / viewScale;
-  const left = you.x - worldW / 2;
-  const topZ = you.z + worldH / 2;
-  const sx = (left - cache.minX) * srcScale;
-  const sy = (cache.minZ + cache.canvas.height / srcScale - topZ) * srcScale;
-  ctx.drawImage(cache.canvas, sx, sy, worldW * srcScale, worldH * srcScale, 0, 0, w, h);
 }
 
 function drawHeat(ctx: CanvasRenderingContext2D, heat: HeatCell[], tx: (x: number) => number, tz: (z: number) => number, viewScale: number): void {
@@ -205,20 +219,24 @@ function drawSelfArrow(ctx: CanvasRenderingContext2D, x: number, y: number, yaw:
 }
 
 export function drawMinimap(canvas: HTMLCanvasElement, opts: MapView & { chunkSize: number }): void {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  rebuildStaticLayer(opts.chunks, opts.chunkSize);
-  const w = canvas.width;
-  const h = canvas.height;
-  const scale = 0.045;
+  const surface = beginMapDraw(canvas);
+  if (!surface) return;
+  const { ctx, w, h } = surface;
+  void opts.chunkSize;
+  const scale = MINIMAP_VIEW_SCALE;
   ctx.fillStyle = '#2f5a34';
   ctx.fillRect(0, 0, w, h);
-  drawCached(ctx, opts.you, w, h, scale);
   const tx = (x: number) => w / 2 + (x - opts.you.x) * scale;
   const tz = (z: number) => h / 2 - (z - opts.you.z) * scale;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, w, h);
+  ctx.clip();
+  drawWorldFeatures(ctx, opts.chunks, tx, tz, scale);
   drawHeat(ctx, opts.heat, tx, tz, scale);
   drawLabels(ctx, opts.chunks, tx, tz, 42);
   drawActors(ctx, opts, tx, tz);
+  ctx.restore();
   drawSelfArrow(ctx, w / 2, h / 2, opts.you.yaw);
   ctx.fillStyle = 'rgba(18, 32, 28, 0.82)';
   ctx.fillRect(w - 34, h - 22, 28, 16);
@@ -235,8 +253,7 @@ export function bigMapPoint(
   chunkSize = 1024,
 ): { x: number; y: number } {
   const bounds = chunkWorldBounds(chunks, chunkSize);
-  const w = canvas.width;
-  const h = canvas.height;
+  const { w, h } = mapCanvasCssSize(canvas);
   const worldW = bounds.maxX - bounds.minX;
   const worldH = bounds.maxZ - bounds.minZ;
   const scale = Math.min((w - 24) / worldW, (h - 24) / worldH);
@@ -248,29 +265,29 @@ export function bigMapPoint(
 }
 
 export function drawBigMap(canvas: HTMLCanvasElement, opts: MapView & { chunkSize?: number }): void {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  const surface = beginMapDraw(canvas);
+  if (!surface) return;
+  const { ctx, w, h } = surface;
   const chunkSize = opts.chunkSize ?? 1024;
-  rebuildStaticLayer(opts.chunks, chunkSize);
-  const w = canvas.width;
-  const h = canvas.height;
+  const bounds = chunkWorldBounds(opts.chunks, chunkSize);
   ctx.fillStyle = '#24382c';
   ctx.fillRect(0, 0, w, h);
-  if (!cache.canvas) return;
-  const worldW = cache.canvas.width / cache.scale;
-  const worldH = cache.canvas.height / cache.scale;
+  const worldW = bounds.maxX - bounds.minX;
+  const worldH = bounds.maxZ - bounds.minZ;
   const scale = Math.min((w - 24) / worldW, (h - 24) / worldH);
   const drawW = worldW * scale;
   const drawH = worldH * scale;
   const ox = (w - drawW) / 2;
   const oy = (h - drawH) / 2;
-  ctx.drawImage(cache.canvas, ox, oy, drawW, drawH);
-  const tx = (x: number) => ox + (x - cache.minX) * scale;
-  const tz = (z: number) => oy + (cache.minZ + worldH - z) * scale;
+  ctx.fillStyle = '#2f5a34';
+  ctx.fillRect(ox, oy, drawW, drawH);
+  const tx = (x: number) => ox + (x - bounds.minX) * scale;
+  const tz = (z: number) => oy + (bounds.maxZ - z) * scale;
   ctx.save();
   ctx.beginPath();
   ctx.rect(ox, oy, drawW, drawH);
   ctx.clip();
+  drawWorldFeatures(ctx, opts.chunks, tx, tz, scale);
   drawHeat(ctx, opts.heat, tx, tz, scale);
   drawLabels(ctx, opts.chunks, tx, tz, 54);
   drawActors(ctx, opts, tx, tz);

@@ -44,14 +44,30 @@ export function clickPrefersInteract(aimingInteractable: boolean): boolean {
 }
 
 export const MAX_STAMINA = 100;
+export const STAMINA_RECHARGE_DELAY_MS = 500;
 const STAMINA_DRAIN = 28;
 const STAMINA_REGEN = 18;
 
-export function stepStamina(current: number, sprinting: boolean, moving: boolean, dt: number): number {
-  const next = sprinting && moving
-    ? current - STAMINA_DRAIN * dt
-    : current + STAMINA_REGEN * dt;
-  return Math.max(0, Math.min(MAX_STAMINA, next));
+export function stepStamina(
+  current: number,
+  sprinting: boolean,
+  moving: boolean,
+  dt: number,
+  delayLeftMs = 0,
+): { stamina: number; delayLeftMs: number } {
+  if (sprinting && moving) {
+    return {
+      stamina: Math.max(0, Math.min(MAX_STAMINA, current - STAMINA_DRAIN * dt)),
+      delayLeftMs: STAMINA_RECHARGE_DELAY_MS,
+    };
+  }
+  if (delayLeftMs > 0) {
+    return { stamina: current, delayLeftMs: Math.max(0, delayLeftMs - dt * 1000) };
+  }
+  return {
+    stamina: Math.max(0, Math.min(MAX_STAMINA, current + STAMINA_REGEN * dt)),
+    delayLeftMs: 0,
+  };
 }
 
 export function chatLineOpacity(ageMs: number, holdMs = 6500, fadeMs = 1500): number {
