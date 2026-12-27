@@ -8,11 +8,16 @@ function wsUrl(): string {
   return `${proto}//${location.host}`;
 }
 import type { MapManifest, Skills } from '../shared/types.js';
+import { SKILL_IDS, type SkillId } from '../shared/constants.js';
+import { ammoLabel, skillChevrons, skillLabel } from '../shared/hudFormat.js';
 import { WEAPONS } from '../shared/weapons.js';
 import { GameAudio } from './audio.js';
 import { ChunkStreamer } from './chunks.js';
-import { drawMinimap } from './minimap.js';
+import { drawBigMap, drawMinimap } from './minimap.js';
 import { disposeObject, makeDeerMesh, makePlayerMesh } from './models.js';
+import { lerpPose, predictLocal, reconcileLocal, type Pose } from './predict.js';
+
+const GOOGLE_G = `<svg class="gicon" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
 
 const TOKEN_KEY = 'deerdash2-token';
 const audio = new GameAudio();
@@ -28,7 +33,7 @@ app.innerHTML = `
       <input id="name" maxlength="24" placeholder="Display name" value="Guest Deer" />
       <div class="row">
         <button id="play">Play as guest</button>
-        <button id="google" class="secondary">Google</button>
+        <button id="google" class="google-btn">${GOOGLE_G}<span>Sign in with Google</span></button>
       </div>
       <p class="note" id="googleNote">Google sign-in activates once GOOGLE_CLIENT_ID is configured.</p>
     </div>
@@ -52,22 +57,24 @@ app.innerHTML = `
         <button id="camBtn" class="ghost">Camera (V)</button>
         <button id="muteBtn" class="ghost">Mute</button>
         <button id="creditsBtn" class="ghost">Credits</button>
+        <button id="upgradeBtn" class="google-btn compact">${GOOGLE_G}<span>Upgrade to Google</span></button>
       </div>
       <div class="skills panel" id="skills"></div>
       <div class="hotbar panel" id="hotbar"></div>
       <div class="minimap-wrap panel"><canvas id="minimap" width="220" height="220"></canvas></div>
-      <div class="help panel">WASD move · Shift sprint · Space jump · Mouse aim/fire · R reload · 1-5 weapons · E interact · V camera</div>
+      <div class="help panel">WASD move · Shift sprint · Space jump · Mouse aim/fire · R reload · 1-5 weapons · E interact · V camera · M map</div>
       <div class="event panel hidden" id="eventLine"></div>
-      <div class="teams panel">
-        <div>Teams</div>
-        <input id="teamName" placeholder="Team name" />
-        <div class="row">
-          <button id="teamCreate">Create</button>
-          <button id="teamLeave" class="secondary">Leave</button>
-        </div>
-        <div id="teamList"></div>
-        <button id="upgradeBtn" class="secondary">Upgrade to Google</button>
+      <div class="teams panel" id="teams"></div>
+      <div class="chat panel">
+        <div id="chatLog" class="chat-log"></div>
+        <input id="chatInput" maxlength="160" placeholder="Chat" />
       </div>
+    </div>
+  </div>
+  <div class="modal hidden" id="bigmap">
+    <div class="map-card">
+      <div class="map-head"><strong>Mequon Madness</strong><button id="bigmapClose" class="secondary">Close</button></div>
+      <canvas id="bigmapCanvas" width="960" height="640"></canvas>
     </div>
   </div>
   <div class="modal hidden" id="credits">
@@ -93,10 +100,25 @@ let lastSnap: Snap | null = null;
 let manifest: MapManifest | null = null;
 let streamer: ChunkStreamer | null = null;
 let googleEnabled = false;
+let localPose: Pose | null = null;
+let prevSnap: Snap | null = null;
+let snapAt = 0;
+let lastFrame = performance.now();
+let chunkBusy = false;
+let mapOpen = false;
+let hudKey = '';
+const remotePrev = new Map<string, Pose>();
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.domElement.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault();
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+});
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87b7e0);
 scene.fog = new THREE.Fog(0x87b7e0, 140, 620);
@@ -108,6 +130,7 @@ scene.add(sun);
 
 const playerMeshes = new Map<string, THREE.Group>();
 const deerMeshes = new Map<string, THREE.Group>();
+const dropMeshes = new Map<string, THREE.Mesh>();
 
 function $(id: string): HTMLElement {
   return document.getElementById(id)!;
@@ -164,7 +187,11 @@ function onMessage(msg: ServerMessage) {
       list.appendChild(b);
     }
   } else if (msg.type === 'snapshot') {
+    prevSnap = lastSnap;
     lastSnap = msg;
+    snapAt = performance.now();
+    const serverPose = { x: msg.you.x, y: msg.you.y, z: msg.you.z, yaw: msg.you.yaw };
+    localPose = localPose ? reconcileLocal(localPose, serverPose) : serverPose;
     if (msg.you.alive === false) {
       $('spawn').classList.remove('hidden');
     }
@@ -218,10 +245,16 @@ function gameOpen(): boolean {
   return !$('game').classList.contains('hidden');
 }
 
+function typingInField(): boolean {
+  const el = document.activeElement;
+  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+}
+
 function sendInput() {
   if (!ws || ws.readyState !== WebSocket.OPEN || !lastSnap) return;
-  const mx = (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0);
-  const mz = (keys.has('w') ? 1 : 0) - (keys.has('s') ? 1 : 0);
+  const blocked = typingInField();
+  const mx = blocked ? 0 : (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0);
+  const mz = blocked ? 0 : (keys.has('w') ? 1 : 0) - (keys.has('s') ? 1 : 0);
   ws.send(
     JSON.stringify({
       type: 'input',
@@ -243,25 +276,94 @@ function updateHud() {
   const you = lastSnap.you;
   $('hpfill').style.width = `${Math.max(0, (you.hp / you.maxHp) * 100)}%`;
   $('xp').textContent = `Lv ${you.level} · XP ${you.xp} · SP ${you.unspent}`;
+  const nextKey = JSON.stringify({
+    hp: you.hp,
+    mag: you.mag,
+    ammo: you.ammo,
+    weapon: you.weapon,
+    hotbar: you.hotbar,
+    skills: you.skills,
+    unspent: you.unspent,
+    alive: you.alive,
+    team: you.teamId,
+    teams: lastSnap.teams,
+    chat: lastSnap.chat?.length,
+  });
+  if (nextKey === hudKey) return;
+  hudKey = nextKey;
   const hotbar = $('hotbar');
   hotbar.innerHTML = you.hotbar
-    .map((w, i) => `<div class="slot ${w === you.weapon ? 'active' : ''}">${i + 1}<br>${w ? WEAPONS[w].name : '—'}</div>`)
+    .map((w, i) => {
+      if (!w) return `<div class="slot ${''}">${i + 1}<br>—</div>`;
+      const mag = w === you.weapon ? you.mag : WEAPONS[w].magSize;
+      return `<div class="slot ${w === you.weapon ? 'active' : ''}">${i + 1}<br>${WEAPONS[w].name}<div class="ammo">${ammoLabel(w, mag, you.ammo)}</div></div>`;
+    })
     .join('');
   const skills = you.skills as Skills;
-  $('skills').innerHTML = `Skills<br>${Object.entries(skills)
-    .map(([k, v]) => `<button data-skill="${k}">${k} ${v}</button>`)
-    .join(' ')} ${you.alive ? '' : '<button id="respecBtn">Respec</button>'}`;
+  $('skills').innerHTML = `<div class="skills-title">Skills · SP ${you.unspent}</div>${SKILL_IDS.map((k) => {
+    const level = skills[k];
+    const pips = skillChevrons(level).map((on) => `<span class="chev ${on ? 'on' : ''}">❯</span>`).join('');
+    return `<button class="skill-row" data-skill="${k}" ${you.unspent > 0 ? '' : 'disabled'}><span>${skillLabel(k as SkillId)}</span><span class="chevs">${pips}</span></button>`;
+  }).join('')}${you.alive ? '' : '<button id="respecBtn">Respec</button>'}`;
   $('skills').querySelectorAll('button[data-skill]').forEach((btn) => {
     (btn as HTMLButtonElement).onclick = () => ws?.send(JSON.stringify({ type: 'skill', skill: (btn as HTMLElement).dataset.skill }));
   });
   const respec = document.getElementById('respecBtn');
   if (respec) respec.onclick = () => ws?.send(JSON.stringify({ type: 'respec' }));
-  $('teamList').innerHTML = lastSnap.teams
-    .map((t) => `<div>${t.name} (${t.members.length}) <button data-join="${t.id}">Join</button></div>`)
-    .join('');
-  $('teamList').querySelectorAll('button[data-join]').forEach((btn) => {
-    (btn as HTMLButtonElement).onclick = () => ws?.send(JSON.stringify({ type: 'teamJoin', teamId: (btn as HTMLElement).dataset.join }));
+  const teamInputFocused = document.activeElement instanceof HTMLInputElement && $('teams').contains(document.activeElement);
+  if (!teamInputFocused) renderTeams();
+  renderChat();
+}
+
+function renderTeams(): void {
+  if (!lastSnap) return;
+  const you = lastSnap.you;
+  const box = $('teams');
+  if (!you.teamId) {
+    box.innerHTML = `<div class="team-title">Teams</div>
+      <button id="teamCreate">Create Team</button>
+      <div id="teamCreateRow" class="hidden"><input id="teamName" maxlength="24" placeholder="Team name" /><button id="teamCreateGo">Create</button></div>
+      <div class="team-scroll">${lastSnap.teams.map((t) => `<div class="team-line"><span>${t.name}</span><button data-join="${t.id}">Join</button></div>`).join('') || '<div class="note">No teams yet</div>'}</div>`;
+    $('teamCreate').onclick = () => $('teamCreateRow').classList.remove('hidden');
+    const go = document.getElementById('teamCreateGo');
+    if (go) go.onclick = () => ws?.send(JSON.stringify({ type: 'teamCreate', name: ($('teamName') as HTMLInputElement).value }));
+    box.querySelectorAll('button[data-join]').forEach((btn) => {
+      (btn as HTMLButtonElement).onclick = () => ws?.send(JSON.stringify({ type: 'teamJoin', teamId: (btn as HTMLElement).dataset.join }));
+    });
+    return;
+  }
+  const team = lastSnap.teams.find((t) => t.id === you.teamId);
+  box.innerHTML = `<div class="team-title">${team?.name || 'Team'}</div>
+    <div class="team-scroll">${(team?.members || []).map((m) => `<div>${m.name}</div>`).join('')}</div>
+    <div class="team-title">Join requests</div>
+    <div class="team-scroll">${(team?.pending || []).map((p) => `<div class="team-line"><span>${p.name}</span><button data-approve="${p.id}">Approve</button><button class="secondary" data-decline="${p.id}">Decline</button></div>`).join('') || '<div class="note">None</div>'}</div>
+    <button id="teamLeave" class="secondary">Leave</button>`;
+  $('teamLeave').onclick = () => ws?.send(JSON.stringify({ type: 'teamLeave' }));
+  box.querySelectorAll('button[data-approve]').forEach((btn) => {
+    (btn as HTMLButtonElement).onclick = () => ws?.send(JSON.stringify({ type: 'teamApprove', playerId: (btn as HTMLElement).dataset.approve }));
   });
+  box.querySelectorAll('button[data-decline]').forEach((btn) => {
+    (btn as HTMLButtonElement).onclick = () => ws?.send(JSON.stringify({ type: 'teamDecline', playerId: (btn as HTMLElement).dataset.decline }));
+  });
+}
+
+function renderChat(): void {
+  if (!lastSnap) return;
+  const log = $('chatLog');
+  log.innerHTML = (lastSnap.chat || [])
+    .slice(-12)
+    .map((m) => `<div class="${m.kind === 'join' ? 'chat-join' : 'chat-normal'}">${m.kind === 'join' ? m.text : `${m.from}: ${m.text}`}</div>`)
+    .join('');
+  log.scrollTop = log.scrollHeight;
+}
+
+function interpAlpha(): number {
+  return Math.max(0, Math.min(1, (performance.now() - snapAt) / 50));
+}
+
+function remotePose(id: string, now: Pose): Pose {
+  const prev = remotePrev.get(id) || now;
+  return lerpPose(prev, now, interpAlpha());
 }
 
 function syncMeshes() {
@@ -275,8 +377,11 @@ function syncMeshes() {
       playerMeshes.set(p.id, mesh);
       scene.add(mesh);
     }
-    mesh.position.set(p.x, p.y, p.z);
-    mesh.rotation.y = p.yaw;
+    const pose = p.id === lastSnap.you.id && localPose
+      ? localPose
+      : remotePose(p.id, { x: p.x, y: p.y, z: p.z, yaw: p.yaw });
+    mesh.position.set(pose.x, pose.y, pose.z);
+    mesh.rotation.y = p.id === lastSnap.you.id ? yaw : pose.yaw;
     mesh.visible = !(firstPerson && p.id === lastSnap.you.id);
   }
   for (const [id, mesh] of playerMeshes) {
@@ -295,9 +400,20 @@ function syncMeshes() {
       deerMeshes.set(d.id, mesh);
       scene.add(mesh);
     }
-    mesh.position.set(d.x, d.y, d.z);
-    mesh.rotation.y = d.yaw;
-    if (mesh.userData.spinAntlers) mesh.rotation.y += performance.now() / 80;
+    const before = prevSnap?.deer.find((o) => o.id === d.id);
+    const pose = remotePose(d.id, { x: d.x, y: d.y, z: d.z, yaw: d.yaw });
+    if (before) {
+      const blended = lerpPose({ x: before.x, y: before.y, z: before.z, yaw: before.yaw }, { x: d.x, y: d.y, z: d.z, yaw: d.yaw }, interpAlpha());
+      mesh.position.set(blended.x, blended.y, blended.z);
+      mesh.rotation.y = blended.yaw;
+    } else {
+      mesh.position.set(pose.x, pose.y, pose.z);
+      mesh.rotation.y = pose.yaw;
+    }
+    if (mesh.userData.spinAntlers) {
+      const antlers = mesh.children.filter((c) => c instanceof THREE.Mesh && (c as THREE.Mesh).geometry?.type === 'ConeGeometry');
+      for (const ant of antlers) ant.rotation.y = performance.now() / 80;
+    }
   }
   for (const [id, mesh] of deerMeshes) {
     if (!seenD.has(id)) {
@@ -308,11 +424,56 @@ function syncMeshes() {
   }
 }
 
+function syncLoot() {
+  if (!lastSnap || !streamer) return;
+  const open = new Map((lastSnap.chests || []).map((c) => [c.id, c.open]));
+  for (const { group } of streamer.loaded.values()) {
+    group.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      const id = mesh.userData?.chestId as string | undefined;
+      if (!id || !mesh.material || Array.isArray(mesh.material)) return;
+      const mat = mesh.material as THREE.MeshLambertMaterial;
+      mat.color.setHex(open.get(id) ? 0x4a2c18 : 0xf07818);
+    });
+  }
+  const seen = new Set<string>();
+  for (const drop of lastSnap.drops || []) {
+    seen.add(drop.id);
+    let mesh = dropMeshes.get(drop.id);
+    if (!mesh) {
+      mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(drop.kind === 'weapon' ? 0.95 : 0.58, 0.34, drop.kind === 'weapon' ? 0.38 : 0.58),
+        new THREE.MeshLambertMaterial({
+          color: drop.kind === 'weapon' ? 0xf0d36a : 0xfff6e8,
+          emissive: drop.kind === 'weapon' ? 0x6a5410 : 0x5a5340,
+        }),
+      );
+      dropMeshes.set(drop.id, mesh);
+      scene.add(mesh);
+    }
+    mesh.position.set(drop.x, 0.28 + Math.sin(performance.now() / 220) * 0.06, drop.z);
+    mesh.rotation.y = performance.now() / 700;
+  }
+  for (const [id, mesh] of dropMeshes) {
+    if (!seen.has(id)) {
+      scene.remove(mesh);
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+      dropMeshes.delete(id);
+    }
+  }
+}
+
 function updateCamera() {
   if (!lastSnap) return;
   const you = lastSnap.you;
-  const eye = new THREE.Vector3(you.x, you.y + 1.6, you.z);
+  const px = localPose?.x ?? you.x;
+  const py = localPose?.y ?? you.y;
+  const pz = localPose?.z ?? you.z;
+  if (![px, py, pz, yaw, pitch].every(Number.isFinite)) return;
+  const eye = new THREE.Vector3(px, py + 1.6, pz);
   const look = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+  if (look.lengthSq() < 1e-6) look.set(0, 0, 1);
   if (firstPerson) {
     camera.position.copy(eye);
     camera.position.y = Math.max(1.2, camera.position.y);
@@ -320,14 +481,19 @@ function updateCamera() {
   } else {
     const indoors = Boolean(you.insideBuildingId);
     const back = look.clone().multiplyScalar(indoors ? -3.2 : -8);
-    const desired = { x: you.x + back.x, y: you.y + (indoors ? 2.3 : 5.4), z: you.z + back.z };
+    const desired = { x: px + back.x, y: py + (indoors ? 2.3 : 5.4), z: pz + back.z };
     const resolved = resolveThirdPersonCamera(
-      { x: you.x, y: you.y, z: you.z },
+      { x: px, y: py, z: pz },
       desired,
       streamer?.buildings ?? [],
     );
-    camera.position.set(resolved.x, Math.max(1.2, resolved.y), resolved.z);
-    camera.lookAt(you.x, you.y + 1.4, you.z);
+    const cx = Number.isFinite(resolved.x) ? resolved.x : px;
+    const cy = Number.isFinite(resolved.y) ? resolved.y : py + 1.7;
+    const cz = Number.isFinite(resolved.z) ? resolved.z : pz - 0.8;
+    camera.position.set(cx, Math.max(1.2, cy), cz);
+    const target = new THREE.Vector3(px, py + 1.4, pz);
+    if (camera.position.distanceToSquared(target) < 0.04) camera.position.z -= 0.7;
+    camera.lookAt(target);
   }
   const assist = pickAimAssistTarget({
     origin: { x: you.x, y: you.y + 1.6, z: you.z },
@@ -343,25 +509,58 @@ function updateCamera() {
 }
 
 let lastChunkUpdate = 0;
-async function frame(t: number) {
+function frame(t: number) {
   requestAnimationFrame(frame);
-  if (lastSnap && streamer && t - lastChunkUpdate > 250) {
+  const dt = Math.min(0.05, Math.max(0, (t - lastFrame) / 1000));
+  lastFrame = t;
+  if (lastSnap && localPose && !typingInField()) {
+    localPose = predictLocal(
+      localPose,
+      {
+        mx: (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0),
+        mz: (keys.has('w') ? 1 : 0) - (keys.has('s') ? 1 : 0),
+        yaw,
+        sprint: keys.has('shift'),
+      },
+      lastSnap.you.skills,
+      streamer?.buildings ?? [],
+      dt,
+    );
+  }
+  if (lastSnap && streamer && !chunkBusy && t - lastChunkUpdate > 250) {
     lastChunkUpdate = t;
-    await streamer.update(lastSnap.you.x, lastSnap.you.z);
+    chunkBusy = true;
+    const at = localPose || lastSnap.you;
+    void streamer.update(at.x, at.z).finally(() => {
+      chunkBusy = false;
+    });
   }
   sendInput();
   syncMeshes();
+  syncLoot();
   updateCamera();
   updateHud();
   if (lastSnap && streamer && manifest) {
     const chunks = [...streamer.loaded.values()].map((x) => x.chunk);
+    const you = localPose ? { ...lastSnap.you, x: localPose.x, z: localPose.z, yaw } : { ...lastSnap.you, yaw };
     drawMinimap($('minimap') as HTMLCanvasElement, {
-      you: lastSnap.you,
+      you,
       players: lastSnap.players,
       chunks,
       heat: lastSnap.heat,
       chunkSize: manifest.chunkSize,
     });
+    if (mapOpen) {
+      drawBigMap($('bigmapCanvas') as HTMLCanvasElement, {
+        you,
+        players: lastSnap.players,
+        chunks,
+        heat: lastSnap.heat,
+      });
+    }
+  }
+  if (lastSnap) {
+    for (const p of lastSnap.players) remotePrev.set(p.id, { x: p.x, y: p.y, z: p.z, yaw: p.yaw });
   }
   renderer.render(scene, camera);
 }
@@ -387,13 +586,28 @@ $('muteBtn').onclick = () => {
 };
 $('creditsBtn').onclick = () => $('credits').classList.remove('hidden');
 $('creditsClose').onclick = () => $('credits').classList.add('hidden');
-$('teamCreate').onclick = () => ws?.send(JSON.stringify({ type: 'teamCreate', name: ($('teamName') as HTMLInputElement).value }));
-$('teamLeave').onclick = () => ws?.send(JSON.stringify({ type: 'teamLeave' }));
 $('upgradeBtn').onclick = () => ws?.send(JSON.stringify({ type: 'upgradeGoogle' }));
+$('bigmapClose').onclick = () => {
+  mapOpen = false;
+  $('bigmap').classList.add('hidden');
+};
+$('chatInput').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  const input = $('chatInput') as HTMLInputElement;
+  const text = input.value;
+  input.value = '';
+  if (text.trim()) ws?.send(JSON.stringify({ type: 'chat', text }));
+  input.blur();
+});
 
 window.addEventListener('keydown', (e) => {
+  if (typingInField()) return;
   keys.add(e.key.toLowerCase());
   if (e.key.toLowerCase() === 'v') firstPerson = !firstPerson;
+  if (e.key.toLowerCase() === 'm' && gameOpen()) {
+    mapOpen = !mapOpen;
+    $('bigmap').classList.toggle('hidden', !mapOpen);
+  }
   if (e.key >= '1' && e.key <= '5') ws?.send(JSON.stringify({ type: 'hotbar', slot: Number(e.key) }));
   if (e.key.toLowerCase() === 'e') ws?.send(JSON.stringify({ type: 'interact' }));
 });

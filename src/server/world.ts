@@ -4,6 +4,7 @@ import {
   DEER_RESPAWN_MS,
   GRAVITY,
   JUMP_SPEED,
+  HEAT_CELL,
   MAX_PLAYERS,
   PLAYER_HEIGHT,
   SPRINT_SPEED,
@@ -14,7 +15,7 @@ import {
 } from '../shared/constants.js';
 import { canDamagePlayer } from '../shared/combat.js';
 import { computeHitDamage } from '../shared/combat.js';
-import { isInsideEnterable, pointInPolygon, resolveMovement } from '../shared/collision.js';
+import { circleHitsBuildingWalls, isInsideEnterable, pointInPolygon, resolveMovement } from '../shared/collision.js';
 import {
   ALL_DEER_TYPES,
   DEER_DEFS,
@@ -25,6 +26,7 @@ import {
   taserAttractsDeer,
 } from '../shared/deerRules.js';
 import { chunkCoord, dist } from '../shared/geo.js';
+import { moveFromInput } from '../shared/movement.js';
 import {
   allocateSkill,
   applyDeathPenalty,
@@ -40,7 +42,7 @@ import {
   spentSkillPoints,
   xpFromDeer,
 } from '../shared/progression.js';
-import type { GameEvent, ServerMessage } from '../shared/protocol.js';
+import type { ChatLine, GameEvent, ServerMessage } from '../shared/protocol.js';
 import type { HeatCell, PublicDeer, PublicPlayer, Skills } from '../shared/types.js';
 import { WEAPONS } from '../shared/weapons.js';
 import { findById, saveAccount, unspentPoints, type Account } from './accounts.js';
@@ -128,7 +130,20 @@ type LiveProj = {
 
 type Chest = { id: string; x: number; z: number; readyAt: number };
 
-type Team = { id: string; name: string; members: Set<string> };
+type GroundDrop = {
+  id: string;
+  chestId: string;
+  x: number;
+  z: number;
+  label: string;
+  kind: 'heal' | 'weapon';
+  weapon?: WeaponId;
+  heal?: number;
+};
+
+type Team = { id: string; name: string; members: Set<string>; pending: Map<string, string> };
+
+const MAX_DEER = 520;
 
 const emptyInput = (): InputState => ({
   seq: 0,
@@ -148,7 +163,9 @@ export class World {
   deer = new Map<string, LiveDeer>();
   projectiles = new Map<string, LiveProj>();
   chests = new Map<string, Chest>();
+  drops = new Map<string, GroundDrop>();
   teams = new Map<string, Team>();
+  chatLog: ChatLine[] = [];
   tick = 0;
   now = Date.now();
 
@@ -204,7 +221,7 @@ export class World {
     };
     this.players.set(p.id, p);
     if (p.teamId) {
-      const t = this.teams.get(p.teamId) || { id: p.teamId, name: 'Team', members: new Set<string>() };
+      const t = this.teams.get(p.teamId) || { id: p.teamId, name: 'Team', members: new Set<string>(), pending: new Map<string, string>() };
       t.members.add(p.id);
       this.teams.set(t.id, t);
     }
@@ -220,6 +237,7 @@ export class World {
     }
     this.persist(p);
     if (p.teamId) this.teams.get(p.teamId)?.members.delete(p.id);
+    for (const team of this.teams.values()) team.pending.delete(id);
     this.players.delete(id);
   }
 
@@ -284,11 +302,16 @@ export class World {
   interact(id: string): void {
     const p = this.players.get(id);
     if (!p || !p.alive) return;
+    for (const drop of this.drops.values()) {
+      if (dist(p.x, p.z, drop.x, drop.z) > 2.4) continue;
+      this.collectDrop(p, drop);
+      return;
+    }
     for (const chest of this.chests.values()) {
       if (this.now < chest.readyAt) continue;
       if (dist(p.x, p.z, chest.x, chest.z) > 3.2) continue;
       chest.readyAt = this.now + CHEST_RESPAWN_MS;
-      this.giveLoot(p, Math.random() < 0.35 + p.skills.lootLuck * 0.04);
+      this.spillChestLoot(chest, Math.random() < 0.35 + p.skills.lootLuck * 0.04, p.x, p.z);
       p.events.push({ kind: 'loot', text: 'Opened a chest' });
       return;
     }
@@ -320,7 +343,7 @@ export class World {
     const p = this.players.get(id);
     if (!p) return;
     if (p.teamId) this.leaveTeam(id);
-    const team: Team = { id: randomUUID(), name: name.slice(0, 24) || 'Herd', members: new Set([id]) };
+    const team: Team = { id: randomUUID(), name: name.slice(0, 24) || 'Herd', members: new Set([id]), pending: new Map() };
     this.teams.set(team.id, team);
     p.teamId = team.id;
   }
@@ -328,10 +351,51 @@ export class World {
   joinTeam(id: string, teamId: string): void {
     const p = this.players.get(id);
     const team = this.teams.get(teamId);
-    if (!p || !team) return;
-    if (p.teamId) this.leaveTeam(id);
-    team.members.add(id);
-    p.teamId = team.id;
+    if (!p || !team || p.teamId === teamId) return;
+    if (team.pending.has(id)) return;
+    team.pending.set(id, p.name);
+    this.pushChat({
+      from: p.name,
+      text: `${p.name} wants to join your team — approve in the Team menu`,
+      kind: 'join',
+      teamId: team.id,
+    });
+  }
+
+  approveJoin(approverId: string, playerId: string): void {
+    const approver = this.players.get(approverId);
+    const joiner = this.players.get(playerId);
+    if (!approver?.teamId || !joiner) return;
+    const team = this.teams.get(approver.teamId);
+    if (!team || !team.members.has(approverId) || !team.pending.has(playerId)) return;
+    team.pending.delete(playerId);
+    if (joiner.teamId) this.leaveTeam(playerId);
+    team.members.add(playerId);
+    joiner.teamId = team.id;
+  }
+
+  declineJoin(approverId: string, playerId: string): void {
+    const approver = this.players.get(approverId);
+    if (!approver?.teamId) return;
+    const team = this.teams.get(approver.teamId);
+    if (!team || !team.members.has(approverId)) return;
+    team.pending.delete(playerId);
+  }
+
+  chatMessage(id: string, text: string): void {
+    const p = this.players.get(id);
+    const clean = text.replace(/\s+/g, ' ').trim().slice(0, 160);
+    if (!p || !clean) return;
+    this.pushChat({ from: p.name, text: clean, kind: 'normal' });
+  }
+
+  chat(id: string, text: string): void {
+    this.chatMessage(id, text);
+  }
+
+  private pushChat(line: Omit<ChatLine, 'id'>): void {
+    this.chatLog.push({ id: randomUUID(), ...line });
+    if (this.chatLog.length > 40) this.chatLog.splice(0, this.chatLog.length - 40);
   }
 
   leaveTeam(id: string): void {
@@ -356,6 +420,7 @@ export class World {
   step(): void {
     this.tick++;
     this.now = Date.now();
+    this.refreshChests();
     for (const p of this.players.values()) this.stepPlayer(p);
     for (const d of this.deer.values()) this.stepDeer(d);
     for (const proj of [...this.projectiles.values()]) this.stepProj(proj);
@@ -371,7 +436,10 @@ export class World {
         const key = `${c.cx}_${c.cz}`;
         if (this.seededChunks.has(key)) continue;
         this.seededChunks.add(key);
-        for (const a of c.deerAnchors) this.spawnDeerAt(a.x, a.z, a.hotspot, a.minLevel);
+        for (const a of c.deerAnchors) {
+          if (this.deer.size >= MAX_DEER) break;
+          this.spawnPack(a.x, a.z, a.hotspot, a.minLevel);
+        }
         for (const ch of c.chests) {
           if (!this.chests.has(ch.id)) this.chests.set(ch.id, { ...ch, readyAt: 0 });
         }
@@ -393,8 +461,10 @@ export class World {
     const heatMap = new Map<string, number>();
     for (const d of this.deer.values()) {
       if (d.hp <= 0) continue;
+      const hx = Math.floor(d.x / HEAT_CELL);
+      const hz = Math.floor(d.z / HEAT_CELL);
+      heatMap.set(`${hx}_${hz}`, (heatMap.get(`${hx}_${hz}`) || 0) + 1);
       const dc = chunkCoord(d.x, d.z, this.map.manifest.chunkSize);
-      heatMap.set(`${dc.cx}_${dc.cz}`, (heatMap.get(`${dc.cx}_${dc.cz}`) || 0) + 1);
       if (Math.abs(dc.cx - cx) > 2 || Math.abs(dc.cz - cz) > 2) continue;
       deer.push({
         id: d.id,
@@ -432,11 +502,23 @@ export class World {
       },
       players,
       deer,
+      chests: [...this.chests.values()]
+        .filter((c) => dist(c.x, c.z, you.x, you.z) < 220)
+        .map((c) => ({ id: c.id, x: c.x, z: c.z, open: this.now < c.readyAt })),
+      drops: [...this.drops.values()]
+        .filter((d) => dist(d.x, d.z, you.x, you.z) < 220)
+        .map((d) => ({ id: d.id, x: d.x, z: d.z, label: d.label, kind: d.kind })),
       projectiles: [...this.projectiles.values()]
         .filter((pr) => dist(pr.x, pr.z, you.x, you.z) < 180)
         .map((pr) => ({ id: pr.id, x: pr.x, y: pr.y, z: pr.z, kind: pr.weapon || 'bolt' })),
       heat,
-      teams: [...this.teams.values()].map((t) => ({ id: t.id, name: t.name, members: [...t.members] })),
+      teams: [...this.teams.values()].map((t) => ({
+        id: t.id,
+        name: t.name,
+        members: [...t.members].map((id) => ({ id, name: this.players.get(id)?.name || 'Deer' })),
+        pending: [...t.pending.entries()].map(([id, name]) => ({ id, name })),
+      })),
+      chat: this.chatLog.filter((line) => line.kind !== 'join' || line.teamId === you.teamId),
       events,
     };
   }
@@ -488,17 +570,9 @@ export class World {
     p.yaw = input.yaw;
     p.pitch = input.pitch;
     const speed = (input.sprint ? SPRINT_SPEED : WALK_SPEED) * moveSpeedMul(p.skills);
-    let mx = input.mx;
-    let mz = input.mz;
-    const len = Math.hypot(mx, mz);
-    if (len > 1) {
-      mx /= len;
-      mz /= len;
-    }
-    const sin = Math.sin(p.yaw);
-    const cos = Math.cos(p.yaw);
-    const wx = mx * cos + mz * sin;
-    const wz = -mx * sin + mz * cos;
+    const moved = moveFromInput(input.mx, input.mz, p.yaw);
+    const wx = moved.x;
+    const wz = moved.z;
     const nx = p.x + wx * speed * TICK_DT;
     const nz = p.z + wz * speed * TICK_DT;
     const buildings = this.map.buildingsAround(p.x, p.z, 1);
@@ -724,6 +798,85 @@ export class World {
     if (Math.random() < 0.45 + p.skills.lootLuck * 0.05) this.giveLoot(p, d.rarity !== 'common');
   }
 
+  private refreshChests(): void {
+    for (const chest of this.chests.values()) {
+      if (chest.readyAt > 0 && this.now >= chest.readyAt) {
+        chest.readyAt = 0;
+        for (const [id, drop] of this.drops) {
+          if (drop.chestId === chest.id) this.drops.delete(id);
+        }
+      }
+    }
+  }
+
+  private spillChestLoot(chest: Chest, fancy: boolean, fromX: number, fromZ: number): void {
+    for (const [id, drop] of this.drops) {
+      if (drop.chestId === chest.id) this.drops.delete(id);
+    }
+    const spot = this.dropSpotBesideChest(chest, fromX, fromZ);
+    const roll = Math.random();
+    const drop: GroundDrop = {
+      id: randomUUID(),
+      chestId: chest.id,
+      x: spot.x,
+      z: spot.z,
+      label: 'Bandage',
+      kind: 'heal',
+      heal: fancy ? 50 : 25,
+    };
+    if (roll < 0.35) {
+      drop.label = fancy ? 'Medkit' : 'Bandage';
+    } else {
+      const weapons: WeaponId[] = ['heavy_pistol', 'lever_rifle', 'bow', 'taser'];
+      const w = weapons[Math.floor(Math.random() * weapons.length)];
+      drop.kind = 'weapon';
+      drop.weapon = w;
+      drop.label = WEAPONS[w].name;
+      drop.heal = undefined;
+    }
+    this.drops.set(drop.id, drop);
+  }
+
+  private dropSpotBesideChest(chest: Chest, fromX: number, fromZ: number): { x: number; z: number } {
+    const candidates: { x: number; z: number }[] = [];
+    const dx = fromX - chest.x;
+    const dz = fromZ - chest.z;
+    const len = Math.hypot(dx, dz);
+    if (len >= 0.2) candidates.push({ x: chest.x + (dx / len) * 1.35, z: chest.z + (dz / len) * 1.35 });
+    candidates.push(
+      { x: chest.x + 1.35, z: chest.z },
+      { x: chest.x - 1.35, z: chest.z },
+      { x: chest.x, z: chest.z + 1.35 },
+      { x: chest.x, z: chest.z - 1.35 },
+    );
+    for (const spot of candidates) {
+      if (this.dropSpotClear(spot.x, spot.z)) return spot;
+    }
+    return candidates[0];
+  }
+
+  private dropSpotClear(x: number, z: number): boolean {
+    for (const building of this.map.buildingsAround(x, z, 1)) {
+      if (circleHitsBuildingWalls(x, z, 0.35, building)) return false;
+    }
+    return true;
+  }
+
+  private collectDrop(p: LivePlayer, drop: GroundDrop): void {
+    this.drops.delete(drop.id);
+    if (drop.kind === 'heal') {
+      p.hp = Math.min(p.maxHp, p.hp + (drop.heal || 25));
+      p.events.push({ kind: 'loot', text: drop.label });
+      return;
+    }
+    const w = drop.weapon || 'heavy_pistol';
+    const slot = p.hotbar.findIndex((h, i) => i > 0 && !h);
+    const idx = slot === -1 ? 1 + Math.floor(Math.random() * 4) : slot;
+    p.hotbar[idx] = w;
+    p.ammo += 18;
+    p.events.push({ kind: 'loot', text: drop.label });
+  }
+
   private giveLoot(p: LivePlayer, fancy: boolean): void {
     const roll = Math.random();
     if (roll < 0.35) {
@@ -744,12 +897,10 @@ export class World {
   private seedDeer(): void {
     const spawn = this.map.defaultSpawn();
     const chunks = this.map.chunksAround(spawn.x, spawn.z, 4);
-    let n = 0;
     for (const c of chunks) {
       for (const a of c.deerAnchors) {
-        if (n > 80) return;
-        this.spawnDeerAt(a.x, a.z, a.hotspot, a.minLevel);
-        n++;
+        if (this.deer.size >= MAX_DEER) return;
+        this.spawnPack(a.x, a.z, a.hotspot, a.minLevel);
       }
     }
   }
@@ -758,6 +909,16 @@ export class World {
     const spawn = this.map.defaultSpawn();
     for (const c of this.map.chunksAround(spawn.x, spawn.z, 4)) {
       for (const ch of c.chests) this.chests.set(ch.id, { ...ch, readyAt: 0 });
+    }
+  }
+
+  private spawnPack(x: number, z: number, hotspot: boolean, minLevel: number): void {
+    const count = hotspot ? 4 : 2;
+    for (let i = 0; i < count; i++) {
+      if (this.deer.size >= MAX_DEER) return;
+      const ang = (i / count) * Math.PI * 2;
+      const rad = i === 0 ? 0 : 6 + i * 2;
+      this.spawnDeerAt(x + Math.cos(ang) * rad, z + Math.sin(ang) * rad, hotspot, minLevel);
     }
   }
 

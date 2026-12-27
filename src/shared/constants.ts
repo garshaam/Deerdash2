@@ -3,6 +3,7 @@ export const TICK_DT = 1 / TICK_HZ;
 export const MAX_PLAYERS = 100;
 export const MAP_SCALE = 1.5;
 export const CHUNK_SIZE = 1024;
+export const HEAT_CELL = 256;
 export const INTEREST_CHUNK_RADIUS = 2;
 export const PLAYER_RADIUS = 0.55;
 export const PLAYER_HEIGHT = 1.8;

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { nearbyChunks, diffChunks } from '../shared/chunkStream.js';
 import { chunkKey } from '../shared/geo.js';
 import type { BuildingFeature, MapChunk, MapManifest } from '../shared/types.js';
-import { disposeObject, makeTree } from './models.js';
+import { disposeObject } from './models.js';
 
 type Loaded = { group: THREE.Group; chunk: MapChunk };
 
@@ -35,9 +36,13 @@ export class ChunkStreamer {
     const res = await fetch(`/maps/${this.mapId}/chunks/${cx}_${cz}.json`);
     if (!res.ok) return;
     const chunk = (await res.json()) as MapChunk;
-    const group = this.buildGroup(chunk);
-    this.scene.add(group);
-    this.loaded.set(key, { group, chunk });
+    try {
+      const group = this.buildGroup(chunk);
+      this.scene.add(group);
+      this.loaded.set(key, { group, chunk });
+    } catch (err) {
+      console.error('chunk build failed', key, err);
+    }
   }
 
   private unload(key: string): void {
@@ -80,17 +85,80 @@ export class ChunkStreamer {
     for (const b of chunk.buildings) {
       g.add(buildingMesh(b));
     }
-    for (const t of chunk.trees) {
-      const tree = makeTree(t.s);
-      tree.position.set(t.x, 0, t.z);
-      g.add(tree);
-    }
+    addInstancedTrees(g, chunk);
     for (const c of chunk.chests) {
-      const chest = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.8, 0.8), new THREE.MeshLambertMaterial({ color: 0xb8860b }));
+      const chest = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.8, 0.8), new THREE.MeshLambertMaterial({ color: 0xf07818 }));
       chest.position.set(c.x, 0.4, c.z);
+      chest.name = `chest-${c.id}`;
+      chest.userData.chestId = c.id;
+      chest.userData.noMerge = true;
       g.add(chest);
     }
+    mergeStaticMeshes(g);
     return g;
+  }
+}
+
+function addInstancedTrees(g: THREE.Group, chunk: MapChunk): void {
+  if (!chunk.trees.length) return;
+  const trunkMat = new THREE.MeshLambertMaterial({ color: 0x6b4423 });
+  const crownMat = new THREE.MeshLambertMaterial({ color: 0x2f7a38 });
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.24, 1.4, 5), trunkMat, chunk.trees.length);
+  const crowns = new THREE.InstancedMesh(new THREE.ConeGeometry(1.1, 2.2, 6), crownMat, chunk.trees.length);
+  const dummy = new THREE.Object3D();
+  chunk.trees.forEach((t, i) => {
+    dummy.scale.setScalar(t.s);
+    dummy.position.set(t.x, 0.7 * t.s, t.z);
+    dummy.updateMatrix();
+    trunks.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(t.x, 2.2 * t.s, t.z);
+    dummy.updateMatrix();
+    crowns.setMatrixAt(i, dummy.matrix);
+  });
+  trunks.instanceMatrix.needsUpdate = true;
+  crowns.instanceMatrix.needsUpdate = true;
+  trunks.frustumCulled = true;
+  crowns.frustumCulled = true;
+  g.add(trunks, crowns);
+}
+
+function mergeStaticMeshes(group: THREE.Group): void {
+  const buckets = new Map<string, THREE.Mesh[]>();
+  for (const child of [...group.children]) {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || mesh.userData.noMerge) continue;
+    const mat = mesh.material;
+    if (Array.isArray(mat) || (mat as THREE.MeshBasicMaterial).map) continue;
+    mesh.updateMatrix();
+    const color = (mat as THREE.MeshLambertMaterial).color?.getHex?.() ?? 0;
+    const key = `${mat.type}:${color}:${mat.side}`;
+    const list = buckets.get(key) || [];
+    list.push(mesh);
+    buckets.set(key, list);
+  }
+  for (const meshes of buckets.values()) {
+    if (meshes.length < 2) {
+      meshes[0]?.geometry.computeBoundingSphere();
+      continue;
+    }
+    const baked = meshes.map((mesh) => {
+      const geo = mesh.geometry.clone();
+      geo.applyMatrix4(mesh.matrix);
+      return geo;
+    });
+    const merged = mergeGeometries(baked, false);
+    baked.forEach((geo) => geo.dispose());
+    if (!merged) continue;
+    merged.computeBoundingBox();
+    merged.computeBoundingSphere();
+    const combined = new THREE.Mesh(merged, meshes[0].material);
+    combined.frustumCulled = true;
+    for (const mesh of meshes) {
+      group.remove(mesh);
+      mesh.geometry.dispose();
+      if (mesh.material !== meshes[0].material) (mesh.material as THREE.Material).dispose();
+    }
+    group.add(combined);
   }
 }
 
@@ -147,7 +215,7 @@ function wallBox(
 
 function addEnterableWalls(g: THREE.Group, b: BuildingFeature, material: THREE.Material): void {
   const door = b.doorway;
-  const thickness = 0.28;
+  const thickness = 0.46;
   for (let i = 0; i < b.pts.length - 1; i++) {
     const a = b.pts[i];
     const c = b.pts[i + 1];
@@ -179,12 +247,14 @@ function buildingMesh(b: BuildingFeature): THREE.Group {
   const g = new THREE.Group();
   const shape = new THREE.Shape(b.pts.map(([x, z]) => new THREE.Vector2(x, -z)));
   const color = b.grocery ? 0xd9c27a : b.hotspot ? 0xc47a5a : b.enterable ? 0xcfc3a4 : 0xb7aa90;
-  const wallMat = new THREE.MeshLambertMaterial({ color });
+  const wallMat = new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide });
   if (b.enterable && b.doorway) {
     addEnterableWalls(g, b, wallMat);
   } else {
     const geo = new THREE.ExtrudeGeometry(shape, { depth: b.height, bevelEnabled: false });
     geo.rotateX(-Math.PI / 2);
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
     g.add(new THREE.Mesh(geo, wallMat));
   }
   const roofGeo = new THREE.ShapeGeometry(shape);

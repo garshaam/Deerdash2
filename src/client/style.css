@@ -26,22 +26,51 @@ input { width: 100%; margin-bottom: 10px; }
 button { background: var(--accent); color: #2a220c; cursor: pointer; font-weight: 700; }
 button.secondary { background: #d9e6d2; }
 button.ghost { background: transparent; color: var(--ink); border: 1px solid rgba(255,255,255,.3); }
+.google-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  background: #fff; color: #3c4043; border: 1px solid #dadce0; font-weight: 600;
+}
+.google-btn.compact { padding: 6px 10px; font-size: 13px; }
+.gicon { width: 18px; height: 18px; display: block; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .hud { position: absolute; inset: 0; pointer-events: none; }
 .hud .panel { pointer-events: auto; }
-.topbar, .hotbar, .minimap-wrap, .help, .event, .skills, .teams {
+.topbar, .hotbar, .minimap-wrap, .help, .event, .skills, .teams, .chat {
   position: absolute; background: var(--panel); border-radius: 10px; padding: 8px 10px;
 }
 .topbar { top: 12px; left: 12px; display: flex; gap: 12px; align-items: center; }
 .hotbar { bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
-.slot { width: 72px; text-align: center; background: rgba(255,255,255,.08); border-radius: 8px; padding: 6px; }
+.slot { width: 92px; text-align: center; background: rgba(255,255,255,.08); border-radius: 8px; padding: 6px; font-size: 12px; }
+.ammo { margin-top: 2px; opacity: .9; font-variant-numeric: tabular-nums; }
 .slot.active { outline: 2px solid var(--accent); }
 .minimap-wrap { right: 12px; top: 12px; }
 .minimap-wrap canvas { width: 220px; height: 220px; background: #2d4a32; border-radius: 8px; }
 .help { left: 12px; bottom: 16px; font-size: 12px; max-width: 280px; }
 .event { left: 12px; bottom: 108px; font-size: 13px; }
-.skills { left: 12px; top: 72px; }
-.teams { right: 12px; bottom: 16px; width: 240px; }
+.skills { left: 12px; top: 78px; width: 236px; display: flex; flex-direction: column; gap: 4px; }
+.skill-row span:first-child { white-space: nowrap; }
+.skills-title, .team-title { font-weight: 700; margin-bottom: 4px; }
+.skill-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  width: 100%; background: rgba(255,255,255,.08); color: var(--ink); font-weight: 600; padding: 6px 8px;
+}
+.skill-row:disabled { opacity: .85; cursor: default; }
+.chev { color: rgba(255,255,255,.28); margin-left: 1px; }
+.chev.on { color: #ffe08a; }
+.teams { right: 12px; bottom: 148px; width: 250px; }
+.team-scroll { max-height: 120px; overflow: auto; margin: 6px 0; }
+.team-line { display: flex; gap: 6px; align-items: center; justify-content: space-between; margin: 4px 0; }
+.chat {
+  right: 12px; bottom: 16px; width: 250px;
+  background: rgba(255, 252, 245, 0.88); color: #111;
+}
+.chat-log { max-height: 92px; overflow: auto; font-size: 13px; margin-bottom: 6px; }
+.chat-normal { color: #111; }
+.chat-join { color: #1a4fd6; }
+.chat input { margin: 0; color: #111; background: #fff; }
+.map-card { background: #1d2a22; padding: 12px; border-radius: 12px; width: min(980px, 94vw); }
+.map-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+#bigmapCanvas { width: 100%; height: auto; background: #24382c; border-radius: 8px; }
 .hpbar { width: 180px; height: 12px; background: #333; border-radius: 8px; overflow: hidden; }
 .hpbar > div { height: 100%; background: #d4543c; }
 .modal {

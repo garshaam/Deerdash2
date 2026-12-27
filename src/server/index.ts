@@ -159,7 +159,10 @@ export function createGameServer(): GameServer {
     else if (msg.type === 'respec') world.respec(id);
     else if (msg.type === 'teamCreate') world.createTeam(id, msg.name);
     else if (msg.type === 'teamJoin') world.joinTeam(id, msg.teamId);
+    else if (msg.type === 'teamApprove') world.approveJoin(id, msg.playerId);
+    else if (msg.type === 'teamDecline') world.declineJoin(id, msg.playerId);
     else if (msg.type === 'teamLeave') world.leaveTeam(id);
+    else if (msg.type === 'chat') world.chatMessage(id, msg.text);
     else if (msg.type === 'upgradeGoogle') {
       send(client.ws, { type: 'googleUpgrade', ...googleUpgradePayload(client.token || '') });
     }

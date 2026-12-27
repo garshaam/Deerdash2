@@ -91,6 +91,11 @@ export function resolveMovement(
   buildings: BuildingFeature[],
   radius = PLAYER_RADIUS,
 ): { x: number; z: number } {
+  const safeX = Number.isFinite(x) ? x : 0;
+  const safeZ = Number.isFinite(z) ? z : 0;
+  if (!Number.isFinite(nx) || !Number.isFinite(nz) || !Number.isFinite(radius)) {
+    return { x: safeX, z: safeZ };
+  }
   let px = nx;
   let pz = nz;
   for (const b of buildings) {
@@ -104,6 +109,7 @@ export function resolveMovement(
       pz = z;
     }
   }
+  if (!Number.isFinite(px) || !Number.isFinite(pz)) return { x: safeX, z: safeZ };
   return { x: px, z: pz };
 }
 

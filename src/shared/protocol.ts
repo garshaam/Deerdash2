@@ -12,6 +12,8 @@ export type ClientMessage =
   | { type: 'teamCreate'; name: string }
   | { type: 'teamJoin'; teamId: string }
   | { type: 'teamLeave' }
+  | { type: 'teamApprove'; playerId: string }
+  | { type: 'teamDecline'; playerId: string }
   | { type: 'chat'; text: string }
   | { type: 'upgradeGoogle' };
 
@@ -43,12 +45,28 @@ export type ServerMessage =
       players: PublicPlayer[];
       deer: PublicDeer[];
       projectiles: PublicProjectile[];
+      chests: { id: string; x: number; z: number; open: boolean }[];
+      drops: { id: string; x: number; z: number; label: string; kind: 'heal' | 'weapon' }[];
       heat: HeatCell[];
-      teams: { id: string; name: string; members: string[] }[];
+      teams: {
+        id: string;
+        name: string;
+        members: { id: string; name: string }[];
+        pending: { id: string; name: string }[];
+      }[];
+      chat: ChatLine[];
       events: GameEvent[];
     }
   | { type: 'needSpawn'; spawns: { id: string; label: string; x: number; z: number }[]; teammates: { id: string; name: string }[] }
   | { type: 'googleUpgrade'; url: string | null; message: string };
+
+export type ChatLine = {
+  id: string;
+  from: string;
+  text: string;
+  kind: 'normal' | 'join';
+  teamId?: string;
+};
 
 export type GameEvent =
   | { kind: 'hit'; target: string; amount: number }
