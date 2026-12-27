@@ -38,19 +38,26 @@ function chunkKey(chunks: MapChunk[]): string {
   return chunks.map((c) => `${c.cx}_${c.cz}`).sort().join('|');
 }
 
-function rebuildStaticLayer(chunks: MapChunk[]): void {
-  const key = chunkKey(chunks);
-  if (cache.canvas && cache.key === key) return;
+export function chunkWorldBounds(chunks: MapChunk[], chunkSize = 1024): { minX: number; minZ: number; maxX: number; maxZ: number } {
   let minX = Infinity;
   let minZ = Infinity;
   let maxX = -Infinity;
   let maxZ = -Infinity;
   for (const chunk of chunks) {
-    minX = Math.min(minX, chunk.cx * 1024);
-    minZ = Math.min(minZ, chunk.cz * 1024);
-    maxX = Math.max(maxX, chunk.cx * 1024 + 1024);
-    maxZ = Math.max(maxZ, chunk.cz * 1024 + 1024);
+    minX = Math.min(minX, chunk.cx * chunkSize);
+    minZ = Math.min(minZ, chunk.cz * chunkSize);
+    maxX = Math.max(maxX, chunk.cx * chunkSize + chunkSize);
+    maxZ = Math.max(maxZ, chunk.cz * chunkSize + chunkSize);
   }
+  if (!Number.isFinite(minX)) return { minX: 0, minZ: 0, maxX: chunkSize, maxZ: chunkSize };
+  return { minX, minZ, maxX, maxZ };
+}
+
+function rebuildStaticLayer(chunks: MapChunk[], chunkSize = 1024): void {
+  const key = `${chunkSize}:${chunkKey(chunks)}`;
+  if (cache.canvas && cache.key === key) return;
+  const bounds = chunkWorldBounds(chunks, chunkSize);
+  let { minX, minZ, maxX, maxZ } = bounds;
   if (!Number.isFinite(minX)) {
     minX = 0;
     minZ = 0;
@@ -200,7 +207,7 @@ function drawSelfArrow(ctx: CanvasRenderingContext2D, x: number, y: number, yaw:
 export function drawMinimap(canvas: HTMLCanvasElement, opts: MapView & { chunkSize: number }): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  rebuildStaticLayer(opts.chunks);
+  rebuildStaticLayer(opts.chunks, opts.chunkSize);
   const w = canvas.width;
   const h = canvas.height;
   const scale = 0.045;
@@ -213,12 +220,38 @@ export function drawMinimap(canvas: HTMLCanvasElement, opts: MapView & { chunkSi
   drawLabels(ctx, opts.chunks, tx, tz, 42);
   drawActors(ctx, opts, tx, tz);
   drawSelfArrow(ctx, w / 2, h / 2, opts.you.yaw);
+  ctx.fillStyle = 'rgba(18, 32, 28, 0.82)';
+  ctx.fillRect(w - 34, h - 22, 28, 16);
+  ctx.fillStyle = '#f4f1e6';
+  ctx.font = 'bold 11px Trebuchet MS, sans-serif';
+  ctx.fillText('[M]', w - 31, h - 10);
 }
 
-export function drawBigMap(canvas: HTMLCanvasElement, opts: MapView): void {
+export function bigMapPoint(
+  canvas: HTMLCanvasElement,
+  chunks: MapChunk[],
+  x: number,
+  z: number,
+  chunkSize = 1024,
+): { x: number; y: number } {
+  const bounds = chunkWorldBounds(chunks, chunkSize);
+  const w = canvas.width;
+  const h = canvas.height;
+  const worldW = bounds.maxX - bounds.minX;
+  const worldH = bounds.maxZ - bounds.minZ;
+  const scale = Math.min((w - 24) / worldW, (h - 24) / worldH);
+  const drawW = worldW * scale;
+  const drawH = worldH * scale;
+  const ox = (w - drawW) / 2;
+  const oy = (h - drawH) / 2;
+  return { x: ox + (x - bounds.minX) * scale, y: oy + (bounds.maxZ - z) * scale };
+}
+
+export function drawBigMap(canvas: HTMLCanvasElement, opts: MapView & { chunkSize?: number }): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  rebuildStaticLayer(opts.chunks);
+  const chunkSize = opts.chunkSize ?? 1024;
+  rebuildStaticLayer(opts.chunks, chunkSize);
   const w = canvas.width;
   const h = canvas.height;
   ctx.fillStyle = '#24382c';

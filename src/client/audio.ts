@@ -1,6 +1,9 @@
 export class GameAudio {
   private ctx: AudioContext | null = null;
   muted = false;
+  master = 1;
+  music = 0.7;
+  sfx = 1;
 
   private ac(): AudioContext {
     if (!this.ctx) this.ctx = new AudioContext();
@@ -11,6 +14,13 @@ export class GameAudio {
     this.muted = m;
   }
 
+  setVolumes(master: number, music: number, sfx: number): void {
+    this.master = master;
+    this.music = music;
+    this.sfx = sfx;
+    this.muted = master <= 0.001 || sfx <= 0.001;
+  }
+
   private beep(freq: number, dur: number, type: OscillatorType, gain = 0.05): void {
     if (this.muted) return;
     const f = Math.max(251, freq);
@@ -19,7 +29,7 @@ export class GameAudio {
     const g = ctx.createGain();
     osc.type = type;
     osc.frequency.value = f;
-    g.gain.value = gain;
+    g.gain.value = gain * this.master * this.sfx;
     g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
     osc.connect(g).connect(ctx.destination);
     osc.start();

@@ -148,6 +148,9 @@ export type PublicDeer = {
   hp: number;
   maxHp: number;
   state: string;
+  affixes: string[];
+  name: string;
+  hurtUntil: number;
 };
 
 export type PublicProjectile = {

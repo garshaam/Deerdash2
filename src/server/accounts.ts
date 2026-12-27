@@ -63,6 +63,26 @@ export function findById(id: string): Account | null {
   return row ? fromRow(row) : null;
 }
 
+export function findByGoogleSub(googleSub: string): Account | null {
+  const db = getDb();
+  const row = db.prepare('SELECT * FROM accounts WHERE google_sub = ?').get(googleSub) as AccountRow | undefined;
+  return row ? fromRow(row) : null;
+}
+
+export function createGoogleAccount(googleSub: string, displayName?: string): Account {
+  const db = getDb();
+  const id = randomUUID();
+  const sessionToken = token();
+  const now = Date.now();
+  const name = (displayName || 'Google Deer').trim().slice(0, 24) || 'Google Deer';
+  db.prepare(
+    `INSERT INTO accounts (id, display_name, kind, google_sub, session_token, xp, hp, max_hp, x, y, z, skills_json, inventory_json, team_id, updated_at)
+     VALUES (?, ?, 'google', ?, ?, 0, 100, 100, 0, 0, 0, ?, '[]', NULL, ?)`,
+  ).run(id, name, googleSub, sessionToken, JSON.stringify(emptySkills()), now);
+  db.prepare('INSERT INTO sessions (token, account_id, created_at) VALUES (?, ?, ?)').run(sessionToken, id, now);
+  return findById(id)!;
+}
+
 export function createGuest(displayName: string): Account {
   const db = getDb();
   const id = randomUUID();
@@ -126,5 +146,9 @@ export function refreshMaxHp(account: Account): void {
 }
 
 export function googleEnabled(): boolean {
-  return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+  return Boolean(process.env.GOOGLE_CLIENT_ID);
+}
+
+export function googleClientId(): string | null {
+  return process.env.GOOGLE_CLIENT_ID || null;
 }

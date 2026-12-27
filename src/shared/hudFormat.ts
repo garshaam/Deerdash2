@@ -34,3 +34,36 @@ export function ammoLabel(weapon: WeaponId, mag: number, ammo: number): string {
   const reserve = def.infiniteAmmo ? '∞' : String(Math.max(0, ammo));
   return `${Math.max(0, mag)} / ${reserve}`;
 }
+
+export function levelLabel(level: number): string {
+  return `Lv ${level}`;
+}
+
+export function clickPrefersInteract(aimingInteractable: boolean): boolean {
+  return aimingInteractable;
+}
+
+export const MAX_STAMINA = 100;
+const STAMINA_DRAIN = 28;
+const STAMINA_REGEN = 18;
+
+export function stepStamina(current: number, sprinting: boolean, moving: boolean, dt: number): number {
+  const next = sprinting && moving
+    ? current - STAMINA_DRAIN * dt
+    : current + STAMINA_REGEN * dt;
+  return Math.max(0, Math.min(MAX_STAMINA, next));
+}
+
+export function chatLineOpacity(ageMs: number, holdMs = 6500, fadeMs = 1500): number {
+  if (ageMs <= holdMs) return 1;
+  if (ageMs >= holdMs + fadeMs) return 0;
+  return 1 - (ageMs - holdMs) / fadeMs;
+}
+
+export function sessionMoveHintVisible(state: { firstSpawnDone: boolean; moved: boolean }): boolean {
+  return !state.moved && !state.firstSpawnDone ? true : !state.moved;
+}
+
+export function sessionReloadHintVisible(state: { shotOnce: boolean; reloadedOnce: boolean }): boolean {
+  return state.shotOnce && !state.reloadedOnce;
+}

@@ -40,11 +40,18 @@ button.ghost { background: transparent; color: var(--ink); border: 1px solid rgb
   background: #fff; color: #3c4043; border: 1px solid #dadce0; font-weight: 600;
 }
 .google-btn.compact { padding: 6px 10px; font-size: 13px; }
+.google-wrap { position: relative; display: inline-flex; }
+.google-wrap .gis-overlay:not(.hidden) ~ .google-btn,
+.google-wrap:has(.gis-overlay:not(.hidden)) .google-btn { pointer-events: none; }
+.gis-overlay {
+  position: absolute; inset: 0; overflow: hidden; opacity: 0.02; cursor: pointer;
+}
+.gis-overlay > div, .gis-overlay iframe { width: 100% !important; height: 100% !important; }
 .gicon { width: 18px; height: 18px; display: block; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .hud { position: absolute; inset: 0; pointer-events: none; font-family: var(--font); }
 .hud .panel { pointer-events: auto; }
-.topbar, .hotbar, .minimap-wrap, .help, .event, .skills, .teams, .chat {
+.topbar, .hotbar, .minimap-wrap, .event, .skills, .teams {
   position: absolute; background: var(--panel); border-radius: 10px; padding: 8px 10px;
   border: 1px solid var(--panel-border); font-family: var(--font); color: var(--ink);
 }
@@ -55,9 +62,12 @@ button.ghost { background: transparent; color: var(--ink); border: 1px solid rgb
 .slot.active { outline: 2px solid var(--accent); }
 .minimap-wrap { right: 12px; top: 12px; }
 .minimap-wrap canvas { width: 220px; height: 220px; background: #2d4a32; border-radius: 8px; }
-.help { left: 12px; bottom: 16px; font-size: 12px; max-width: 300px; }
-.event { left: 12px; bottom: 108px; font-size: 13px; }
-.skills { left: 12px; top: 78px; width: 236px; display: flex; flex-direction: column; gap: 4px; }
+.minimap-m {
+  position: absolute; right: 16px; bottom: 14px; font-size: 11px; font-weight: 700;
+  background: rgba(18,32,28,.82); padding: 1px 5px; border-radius: 4px;
+}
+.event { left: 12px; bottom: 88px; font-size: 13px; }
+.skills { left: 12px; top: 108px; width: 236px; display: flex; flex-direction: column; gap: 4px; }
 .skills.collapsed, .teams.collapsed { width: auto; min-width: 0; padding: 6px 10px; }
 .panel-toggle {
   width: 100%; background: transparent; color: var(--ink); font-weight: 700;
@@ -73,22 +83,22 @@ button.ghost { background: transparent; color: var(--ink); border: 1px solid rgb
   width: 100%; background: rgba(255,255,255,.08); color: var(--ink); font-weight: 600; padding: 6px 8px;
 }
 .skill-row:disabled { opacity: .85; cursor: default; }
+.skill-row.ready { outline: 1px solid var(--accent); }
 .chev { color: rgba(255,255,255,.28); margin-left: 1px; }
 .chev.on { color: #ffe08a; }
 .teams { right: 12px; bottom: 148px; width: 250px; }
 .team-scroll { max-height: 148px; overflow: auto; margin: 6px 0; }
 .team-line { display: flex; gap: 6px; align-items: center; justify-content: space-between; margin: 4px 0; }
-.chat {
-  right: 12px; bottom: 16px; width: 250px;
-  background: var(--parchment); color: var(--parchment-ink);
-  border: 1px solid #2c4634;
+.chat-feed {
+  position: absolute; left: 12px; top: 318px; width: 280px;
+  pointer-events: none; font-family: var(--font); font-size: 13px;
 }
-.chat-log { max-height: 92px; overflow: auto; font-size: 13px; margin-bottom: 6px; font-family: var(--font); }
-.chat-normal { color: #111; }
-.chat-join { color: #1a4fd6; }
-.chat input {
-  margin: 0; color: #111; background: rgba(244, 240, 220, 0.96);
-  border: 1px solid #3d5a40; font-family: var(--font);
+.chat-normal { color: #111; text-shadow: 0 0 3px #fff, 0 1px 2px rgba(255,255,255,.9); }
+.chat-join { color: #1a4fd6; text-shadow: 0 0 3px #fff, 0 1px 2px rgba(255,255,255,.9); }
+.chat-inline {
+  position: absolute; left: 12px; top: 470px; width: 280px; margin: 0;
+  color: #111; background: rgba(244, 240, 220, 0.96);
+  border: 1px solid #3d5a40; font-family: var(--font); pointer-events: auto;
 }
 .map-card {
   background: #1d2a22; padding: 12px; border-radius: 12px; width: min(980px, 94vw);
@@ -98,6 +108,38 @@ button.ghost { background: transparent; color: var(--ink); border: 1px solid rgb
 #bigmapCanvas { width: 100%; height: auto; background: #24382c; border-radius: 8px; }
 .hpbar { width: 180px; height: 12px; background: #333; border-radius: 8px; overflow: hidden; }
 .hpbar > div { height: 100%; background: #d4543c; }
+.stamina-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.staminabar { width: 180px; height: 8px; background: #243028; border-radius: 8px; overflow: hidden; }
+.staminabar > div { height: 100%; background: #7dcea0; }
+.stamina-meta { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; opacity: .9; }
+.run-icon { width: 14px; height: 14px; display: block; }
+.spawn-map-wrap { width: min(1140px, 96vw); color: var(--ink); }
+.spawn-map-wrap h1 { margin: 0 0 6px; }
+.spawn-map-stage { position: relative; }
+#spawnMap { width: 100%; height: auto; background: #24382c; border-radius: 12px; border: 1px solid var(--panel-border); }
+#spawnMarkers { position: absolute; inset: 0; }
+.spawn-marker {
+  position: absolute; transform: translate(-50%, -100%); background: transparent; color: #fff;
+  padding: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px;
+}
+.spawn-pin { width: 14px; height: 14px; border-radius: 50%; background: #e2b84a; border: 2px solid #1b1b1b; }
+.spawn-pin.mate, .spawn-marker.mate .spawn-pin { background: #4fbf7a; }
+.spawn-label, .spawn-power { text-shadow: 0 1px 2px #000; background: rgba(18,32,28,.78); padding: 1px 5px; border-radius: 4px; }
+.spawn-power { color: #ffe08a; font-weight: 700; font-size: 12px; }
+.session-hint {
+  position: absolute; left: 50%; top: 58%; transform: translateX(-50%);
+  display: flex; gap: 8px; pointer-events: none;
+}
+.session-hint span {
+  min-width: 36px; text-align: center; padding: 8px 10px; border-radius: 8px;
+  background: rgba(18,32,28,.82); border: 1px solid var(--panel-border); font-weight: 700;
+}
+#deerTags { position: absolute; inset: 0; pointer-events: none; }
+.deer-tag { position: absolute; transform: translate(-50%, -100%); font-weight: 700; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+.deer-hp { width: 54px; height: 6px; background: #222; border-radius: 4px; overflow: hidden; margin: 2px auto 0; }
+.deer-hp > div { height: 100%; background: #d4543c; }
+#settings label { display: block; margin-bottom: 10px; }
+#settings input[type="range"] { width: 100%; }
 .modal {
   position: absolute; inset: 0; background: rgba(8, 16, 12, .94); display: flex; align-items: center; justify-content: center;
   pointer-events: auto; z-index: 5;

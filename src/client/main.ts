@@ -9,13 +9,16 @@ function wsUrl(): string {
 }
 import type { MapManifest, Skills } from '../shared/types.js';
 import { SKILL_IDS, type SkillId } from '../shared/constants.js';
-import { ammoLabel, panelHotkeyLabel, skillChevrons, skillLabel, teamPanelHoldRender, toggleCollapsed } from '../shared/hudFormat.js';
+import { averageDeerPower, rarityNameColor } from '../shared/deerRules.js';
+import { ammoLabel, chatLineOpacity, clickPrefersInteract, levelLabel, MAX_STAMINA, panelHotkeyLabel, sessionMoveHintVisible, sessionReloadHintVisible, skillChevrons, skillLabel, stepStamina, teamPanelHoldRender, toggleCollapsed } from '../shared/hudFormat.js';
 import { WEAPONS } from '../shared/weapons.js';
 import { GameAudio } from './audio.js';
 import { ChunkStreamer } from './chunks.js';
-import { drawBigMap, drawMinimap } from './minimap.js';
+import { bigMapPoint, drawBigMap, drawMinimap } from './minimap.js';
+import type { MapChunk } from '../shared/types.js';
 import { disposeObject, makeDeerMesh, makePlayerMesh } from './models.js';
 import { lerpPose, predictLocal, reconcileLocal, type Pose } from './predict.js';
+import { mountGoogleButton, postGoogleIdToken, prepareGoogleSignIn } from './googleGis.js';
 import { createGameRenderer } from './webgl.js';
 import { webglNotice, webglUnavailableMessage } from '../shared/webgl.js';
 
@@ -35,17 +38,24 @@ app.innerHTML = `
       <input id="name" maxlength="24" placeholder="Display name" value="Guest Deer" />
       <div class="row">
         <button id="play">Play as guest</button>
-        <button id="google" class="google-btn">${GOOGLE_G}<span>Sign in with Google</span></button>
+        <span class="google-wrap">
+          <button id="google" class="google-btn">${GOOGLE_G}<span>Sign in with Google</span></button>
+          <div id="googleGis" class="gis-overlay hidden"></div>
+        </span>
         <button id="creditsBtn" class="secondary">Credits</button>
       </div>
       <p class="note" id="googleNote">Google sign-in activates once GOOGLE_CLIENT_ID is configured.</p>
     </div>
   </div>
   <div class="screen hidden" id="spawn">
-    <div class="card">
+    <div class="spawn-map-wrap">
       <h1>Choose spawn</h1>
-      <div id="spawnList" class="row"></div>
-      <p class="note">Default spawn is Cowy Mooey. Teammates appear if you have a team.</p>
+      <p class="note">Click a spawn icon. Power badges show nearby deer strength. The first spawn has the weakest deer.</p>
+      <div class="spawn-map-stage">
+        <canvas id="spawnMap" width="1100" height="720"></canvas>
+        <div id="spawnMarkers"></div>
+      </div>
+      <button id="spawnRespec" class="secondary hidden">Respec skills</button>
     </div>
   </div>
   <div id="game" class="hidden">
@@ -55,28 +65,44 @@ app.innerHTML = `
         <div>
           <div id="who"></div>
           <div class="hpbar"><div id="hpfill"></div></div>
+          <div class="stamina-row">
+            <div class="staminabar"><div id="staminaFill"></div></div>
+            <span class="stamina-meta"><svg class="run-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="14.2" cy="4.2" r="2.1" fill="currentColor"/><path fill="currentColor" d="M8.2 21.2 10 13.6 7.4 11.2 5 14.1 3.4 12.8 7.1 8.3l3.3 1.5 2.2-2.6 3.7 1.7-.8 2.1-2.4-1.1-1.5 2.1 2.3 2.2-1.1 6.9h-2.1l.7-4.6-2.1-1.7-1.2 6.4z"/></svg>[SHIFT]</span>
+          </div>
         </div>
         <div id="xp"></div>
         <button id="camBtn" class="ghost">Camera (V)</button>
-        <button id="muteBtn" class="ghost">Mute</button>
-        <button id="upgradeBtn" class="google-btn compact">${GOOGLE_G}<span>Login with Google</span></button>
+        <button id="settingsBtn" class="ghost" title="Settings">⚙ [ESC]</button>
+        <span class="google-wrap">
+          <button id="upgradeBtn" class="google-btn compact">${GOOGLE_G}<span>Login with Google</span></button>
+          <div id="upgradeGis" class="gis-overlay hidden"></div>
+        </span>
       </div>
       <div class="skills panel" id="skills"></div>
+      <div class="chat-feed" id="chatFeed"></div>
+      <input id="chatInput" class="chat-inline hidden" maxlength="160" placeholder="Chat" />
       <div class="hotbar panel" id="hotbar"></div>
-      <div class="minimap-wrap panel"><canvas id="minimap" width="220" height="220"></canvas></div>
-      <div class="help panel">WASD move · Shift sprint · Space jump · Mouse aim/fire · R reload · 1-5 weapons · E interact · V camera · M map · K skills · T teams</div>
+      <div class="minimap-wrap panel"><canvas id="minimap" width="220" height="220"></canvas><div class="minimap-m">[M]</div></div>
       <div class="event panel hidden" id="eventLine"></div>
       <div class="teams panel" id="teams"></div>
-      <div class="chat panel">
-        <div id="chatLog" class="chat-log"></div>
-        <input id="chatInput" maxlength="160" placeholder="Chat" />
-      </div>
+      <div class="session-hint hidden" id="moveHint"><span>W</span><span>A</span><span>S</span><span>D</span><span>Space</span></div>
+      <div class="session-hint hidden" id="reloadHint"><span>R</span> Reload</div>
+      <div id="deerTags"></div>
     </div>
   </div>
   <div class="modal hidden" id="bigmap">
     <div class="map-card">
       <div class="map-head"><strong>Mequon Madness</strong><button id="bigmapClose" class="secondary">Close</button></div>
       <canvas id="bigmapCanvas" width="960" height="640"></canvas>
+    </div>
+  </div>
+  <div class="modal hidden" id="settings">
+    <div class="card">
+      <h1>Settings</h1>
+      <label>Master <input id="volMaster" type="range" min="0" max="100" value="100" /></label>
+      <label>Music <input id="volMusic" type="range" min="0" max="100" value="70" /></label>
+      <label>SFX <input id="volSfx" type="range" min="0" max="100" value="100" /></label>
+      <button id="settingsClose">Close</button>
     </div>
   </div>
   <div class="modal hidden" id="credits">
@@ -102,6 +128,9 @@ let lastSnap: Snap | null = null;
 let manifest: MapManifest | null = null;
 let streamer: ChunkStreamer | null = null;
 let googleEnabled = false;
+let googleClientId = '';
+let googleUpgradeInSession = false;
+let accountKind: 'guest' | 'google' = 'guest';
 let localPose: Pose | null = null;
 let prevSnap: Snap | null = null;
 let snapAt = 0;
@@ -112,6 +141,20 @@ let hudKey = '';
 let teamsKey = '';
 let skillsCollapsed = false;
 let teamsCollapsed = false;
+let chatOpen = false;
+let settingsOpen = false;
+let fullMapChunks: MapChunk[] | null = null;
+let spawnChoices: { id: string; label: string; x: number; z: number }[] = [];
+let spawnMates: { id: string; name: string; x: number; z: number }[] = [];
+let localStamina = MAX_STAMINA;
+let choosingSpawn = false;
+let firstSpawnDone = false;
+let sessionMoved = false;
+let shotOnce = false;
+let reloadedOnce = false;
+let lastMag = 12;
+const chatSeenAt = new Map<string, number>();
+const deerHurtAt = new Map<string, number>();
 const remotePrev = new Map<string, Pose>();
 
 function showWebglUnavailable(): void {
@@ -185,15 +228,41 @@ if (!createdRenderer.ok) {
     return document.getElementById(id)!;
   }
 
+  function syncGoogleButtons() {
+    const showGisUpgrade = Boolean(googleEnabled && googleClientId && accountKind !== 'google');
+    $('upgradeBtn').closest('.google-wrap')?.classList.toggle('hidden', accountKind === 'google');
+    $('upgradeGis').classList.toggle('hidden', !showGisUpgrade);
+  }
+
   async function bootConfig() {
     try {
-      const cfg = await (await fetch('/api/config')).json();
-      googleEnabled = Boolean(cfg.googleEnabled);
+      const cfg = await (await fetch('/api/auth/config')).json();
+      googleEnabled = Boolean(cfg.googleEnabled && cfg.googleClientId);
+      googleClientId = cfg.googleClientId || '';
       $('googleNote').textContent = googleEnabled
         ? 'Google sign-in is configured. Guests can upgrade mid-session without losing progress.'
         : 'Google sign-in activates once GOOGLE_CLIENT_ID is configured. Guest accounts work now.';
+      if (googleEnabled && googleClientId) {
+        await prepareGoogleSignIn(googleClientId, (idToken) => {
+          void finishGoogleSignIn(idToken);
+        });
+        mountGoogleButton($('googleGis'), Math.max(220, $('google').offsetWidth));
+        mountGoogleButton($('upgradeGis'), Math.max(180, $('upgradeBtn').offsetWidth));
+        $('googleGis').classList.remove('hidden');
+        $('google').setAttribute('aria-hidden', 'true');
+        $('upgradeBtn').setAttribute('aria-hidden', 'true');
+        $('googleGis').addEventListener('click', () => {
+          googleUpgradeInSession = false;
+        }, true);
+        $('upgradeGis').addEventListener('click', () => {
+          googleUpgradeInSession = true;
+        }, true);
+      }
+      syncGoogleButtons();
     } catch {
-      // server may still be starting in vite proxy setups
+      if (googleEnabled) {
+        $('googleNote').textContent = 'Google sign-in could not load. Guest accounts still work.';
+      }
     }
   }
 
@@ -210,39 +279,32 @@ if (!createdRenderer.ok) {
       token = msg.token;
       localStorage.setItem(TOKEN_KEY, token);
       googleEnabled = msg.googleEnabled;
+      accountKind = msg.kind;
       $('who').textContent = msg.name;
+      syncGoogleButtons();
     } else if (msg.type === 'needSpawn') {
-      $('login').classList.add('hidden');
-      $('spawn').classList.remove('hidden');
-      const list = $('spawnList');
-      list.innerHTML = '';
-      for (const s of msg.spawns) {
-        const b = document.createElement('button');
-        b.textContent = s.label;
-        b.onclick = () => {
-          ws?.send(JSON.stringify({ type: 'spawn', spawnId: s.id }));
-          enterGame();
-        };
-        list.appendChild(b);
-      }
-      for (const t of msg.teammates) {
-        const b = document.createElement('button');
-        b.className = 'secondary';
-        b.textContent = `Spawn on ${t.name}`;
-        b.onclick = () => {
-          ws?.send(JSON.stringify({ type: 'spawn', teammateId: t.id }));
-          enterGame();
-        };
-        list.appendChild(b);
-      }
+      spawnChoices = msg.spawns;
+      spawnMates = msg.teammates;
+      void showSpawnScreen();
     } else if (msg.type === 'snapshot') {
       prevSnap = lastSnap;
       lastSnap = msg;
       snapAt = performance.now();
+      localStamina = msg.you.stamina ?? localStamina;
       const serverPose = { x: msg.you.x, y: msg.you.y, z: msg.you.z, yaw: msg.you.yaw };
       localPose = localPose ? reconcileLocal(localPose, serverPose) : serverPose;
+      if (msg.you.mag < lastMag) shotOnce = true;
+      if (msg.you.mag > lastMag) reloadedOnce = true;
+      lastMag = msg.you.mag;
+      for (const d of msg.deer) {
+        const before = prevSnap?.deer.find((o) => o.id === d.id);
+        if (before && d.hp < before.hp) deerHurtAt.set(d.id, performance.now());
+      }
       if (msg.you.alive === false) {
-        $('spawn').classList.remove('hidden');
+        spawnMates = msg.players
+          .filter((p) => p.alive && p.teamId && p.teamId === msg.you.teamId && p.id !== msg.you.id)
+          .map((p) => ({ id: p.id, name: p.name, x: p.x, z: p.z }));
+        void showSpawnScreen();
       }
       const notes: string[] = [];
       for (const e of msg.events) {
@@ -262,22 +324,97 @@ if (!createdRenderer.ok) {
       }
       if (notes.length) showEvent(notes.join(' · '));
     } else if (msg.type === 'googleUpgrade') {
-      if (msg.url) window.open(msg.url, 'google-upgrade', 'width=480,height=640');
-      else alert(msg.message);
+      googleUpgradeInSession = true;
+      if (!googleEnabled || !googleClientId) explainGoogleUnavailable();
     } else if (msg.type === 'error') {
       alert(msg.message);
     }
   }
 
+  async function ensureManifest() {
+    if (manifest) return manifest;
+    const loaded = (await (await fetch('/maps/mequon-madness/manifest.json')).json()) as MapManifest;
+    manifest = loaded;
+    streamer = new ChunkStreamer(scene, loaded, 'mequon-madness');
+    return loaded;
+  }
+
+  async function loadFullMap(): Promise<MapChunk[]> {
+    if (fullMapChunks) return fullMapChunks;
+    const man = await ensureManifest();
+    const chunks: MapChunk[] = [];
+    for (let i = 0; i < man.chunks.length; i += 40) {
+      const batch = man.chunks.slice(i, i + 40);
+      const loaded = await Promise.all(batch.map(async (c) => {
+        const res = await fetch(`/maps/${man.id}/chunks/${c.cx}_${c.cz}.json`);
+        return res.ok ? ((await res.json()) as MapChunk) : null;
+      }));
+      for (const chunk of loaded) if (chunk) chunks.push(chunk);
+    }
+    fullMapChunks = chunks;
+    return chunks;
+  }
+
+  async function showSpawnScreen() {
+    choosingSpawn = true;
+    $('login').classList.add('hidden');
+    $('game').classList.add('hidden');
+    $('spawn').classList.remove('hidden');
+    document.exitPointerLock?.();
+    const man = await ensureManifest();
+    const chunks = await loadFullMap();
+    const canvas = $('spawnMap') as HTMLCanvasElement;
+    drawBigMap(canvas, {
+      you: { x: man.spawns[0]?.x || 0, z: man.spawns[0]?.z || 0, yaw: 0, teamId: lastSnap?.you.teamId ?? null },
+      players: [],
+      chunks,
+      heat: lastSnap?.heat || [],
+      chunkSize: man.chunkSize,
+    });
+    const markers = $('spawnMarkers');
+    markers.innerHTML = '';
+    const origin = man.spawns[0] || { x: 0, z: 0 };
+    for (const s of spawnChoices.length ? spawnChoices : man.spawns) {
+      const pt = bigMapPoint(canvas, chunks, s.x, s.z, man.chunkSize);
+      const power = averageDeerPower(s.x, s.z, origin, man.worldSize);
+      const btn = document.createElement('button');
+      btn.className = 'spawn-marker';
+      btn.style.left = `${(pt.x / canvas.width) * 100}%`;
+      btn.style.top = `${(pt.y / canvas.height) * 100}%`;
+      btn.innerHTML = `<span class="spawn-pin"></span><span class="spawn-label">${s.label}</span><span class="spawn-power">Pwr ${power.toFixed(1)}</span>`;
+      btn.onclick = () => {
+        ws?.send(JSON.stringify({ type: 'spawn', spawnId: s.id }));
+        void enterGame();
+      };
+      markers.appendChild(btn);
+    }
+    for (const t of spawnMates) {
+      const pt = bigMapPoint(canvas, chunks, t.x, t.z, man.chunkSize);
+      const btn = document.createElement('button');
+      btn.className = 'spawn-marker mate';
+      btn.style.left = `${(pt.x / canvas.width) * 100}%`;
+      btn.style.top = `${(pt.y / canvas.height) * 100}%`;
+      btn.innerHTML = `<span class="spawn-pin mate"></span><span class="spawn-label">${t.name}</span>`;
+      btn.onclick = () => {
+        ws?.send(JSON.stringify({ type: 'spawn', teammateId: t.id }));
+        void enterGame();
+      };
+      markers.appendChild(btn);
+    }
+    const spent = lastSnap ? Object.values(lastSnap.you.skills).some((n) => n > 0) : false;
+    $('spawnRespec').classList.toggle('hidden', !(lastSnap && !lastSnap.you.alive && spent));
+  }
+
   async function enterGame() {
+    choosingSpawn = false;
     $('spawn').classList.add('hidden');
     $('game').classList.remove('hidden');
     if (!renderer.domElement.parentElement) $('game').prepend(renderer.domElement);
-    if (!manifest) {
-      const loaded = (await (await fetch('/maps/mequon-madness/manifest.json')).json()) as MapManifest;
-      manifest = loaded;
-      streamer = new ChunkStreamer(scene, loaded, 'mequon-madness');
+    await ensureManifest();
+    if (!firstSpawnDone) {
+      $('moveHint').classList.remove('hidden');
     }
+    firstSpawnDone = true;
     renderer.domElement.requestPointerLock?.();
   }
 
@@ -291,7 +428,7 @@ if (!createdRenderer.ok) {
   showEvent.timer = 0;
 
   function gameOpen(): boolean {
-    return !$('game').classList.contains('hidden');
+    return !$('game').classList.contains('hidden') && !choosingSpawn;
   }
 
   function typingInField(): boolean {
@@ -312,7 +449,7 @@ if (!createdRenderer.ok) {
         mz,
         yaw,
         pitch,
-        sprint: keys.has('shift'),
+        sprint: keys.has('shift') && localStamina > 1,
         jump: keys.has(' '),
         fire: firing,
         reload: keys.has('r'),
@@ -320,11 +457,100 @@ if (!createdRenderer.ok) {
     );
   }
 
+  const raycaster = new THREE.Raycaster();
+  function aimedObjects(objects: THREE.Object3D[]): THREE.Intersection[] {
+    raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+    return raycaster.intersectObjects(objects, true);
+  }
+
+  function aimedInteractable(): boolean {
+    if (!lastSnap || !localPose) return false;
+    const objects: THREE.Object3D[] = [...dropMeshes.values()];
+    if (streamer) {
+      for (const { group } of streamer.loaded.values()) {
+        group.traverse((obj) => {
+          if ((obj as THREE.Mesh).userData?.chestId) objects.push(obj);
+        });
+      }
+    }
+    const hit = aimedObjects(objects)[0];
+    if (!hit) return false;
+    const chestId = (hit.object as THREE.Mesh).userData?.chestId as string | undefined;
+    if (chestId) {
+      const chest = lastSnap.chests.find((c) => c.id === chestId);
+      return Boolean(chest && Math.hypot(chest.x - localPose.x, chest.z - localPose.z) <= 3.4);
+    }
+    for (const drop of lastSnap.drops) {
+      if (Math.hypot(drop.x - hit.point.x, drop.z - hit.point.z) < 1.2 && Math.hypot(drop.x - localPose.x, drop.z - localPose.z) <= 2.6) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function aimedDeerId(): string | null {
+    const hit = aimedObjects([...deerMeshes.values()])[0];
+    if (hit) {
+      let obj: THREE.Object3D | null = hit.object;
+      while (obj) {
+        for (const [id, mesh] of deerMeshes) if (mesh === obj) return id;
+        obj = obj.parent;
+      }
+    }
+    camera.updateMatrixWorld();
+    camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+    camera.updateProjectionMatrix();
+    let best: string | null = null;
+    let bestDist = 280;
+    for (const [id, mesh] of deerMeshes) {
+      const pos = mesh.position.clone();
+      pos.y += 1.2;
+      pos.project(camera);
+      if (pos.z > 1 || pos.z < -1) continue;
+      const sx = (pos.x * 0.5 + 0.5) * window.innerWidth;
+      const sy = (-pos.y * 0.5 + 0.5) * window.innerHeight;
+      const dist = Math.hypot(sx - window.innerWidth / 2, sy - window.innerHeight / 2);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = id;
+      }
+    }
+    return best;
+  }
+
+  function updateDeerTags(): void {
+    const root = $('deerTags');
+    if (!lastSnap) {
+      root.innerHTML = '';
+      return;
+    }
+    const hover = aimedDeerId();
+    const now = Date.now();
+    const bits: string[] = [];
+    for (const d of lastSnap.deer) {
+      const mesh = deerMeshes.get(d.id);
+      if (!mesh) continue;
+      const showHp = (deerHurtAt.get(d.id) || 0) + 4000 > performance.now() || d.hurtUntil > now;
+      const showName = hover === d.id || showHp;
+      if (!showHp && !showName) continue;
+      const pos = mesh.position.clone();
+      pos.y += 2.1;
+      pos.project(camera);
+      if (pos.z > 1 || pos.z < -1) continue;
+      const x = (pos.x * 0.5 + 0.5) * window.innerWidth;
+      const y = (-pos.y * 0.5 + 0.5) * window.innerHeight;
+      const hp = Math.max(0, (d.hp / d.maxHp) * 100);
+      bits.push(`<div class="deer-tag" style="left:${x}px;top:${y}px;color:${rarityNameColor(d.rarity)}">${showName ? d.name : ''}${showHp ? `<div class="deer-hp"><div style="width:${hp}%"></div></div>` : ''}</div>`);
+    }
+    root.innerHTML = bits.join('');
+  }
+
   function updateHud() {
     if (!lastSnap) return;
     const you = lastSnap.you;
     $('hpfill').style.width = `${Math.max(0, (you.hp / you.maxHp) * 100)}%`;
-    $('xp').textContent = `Lv ${you.level} · XP ${you.xp} · SP ${you.unspent}`;
+    $('staminaFill').style.width = `${Math.max(0, (localStamina / MAX_STAMINA) * 100)}%`;
+    $('xp').textContent = `${levelLabel(you.level)} · XP ${you.xp}`;
     const nextKey = JSON.stringify({
       hp: you.hp,
       mag: you.mag,
@@ -337,6 +563,7 @@ if (!createdRenderer.ok) {
       chat: lastSnap.chat?.length,
     });
     syncTeamsPanel();
+    updateSessionHints();
     if (nextKey === hudKey) return;
     hudKey = nextKey;
     const hotbar = $('hotbar');
@@ -350,18 +577,23 @@ if (!createdRenderer.ok) {
     const skills = you.skills as Skills;
     $('skills').classList.toggle('collapsed', skillsCollapsed);
     $('skills').innerHTML = `<button type="button" class="panel-toggle" id="skillsToggle">${panelHotkeyLabel('Skills', 'K')}</button>
-      <div class="panel-body"><div class="skills-sp">SP ${you.unspent}</div>${SKILL_IDS.map((k) => {
+      <div class="panel-body">${SKILL_IDS.map((k) => {
       const level = skills[k];
       const pips = skillChevrons(level).map((on) => `<span class="chev ${on ? 'on' : ''}">❯</span>`).join('');
-      return `<button class="skill-row" data-skill="${k}" ${you.unspent > 0 ? '' : 'disabled'}><span>${skillLabel(k as SkillId)}</span><span class="chevs">${pips}</span></button>`;
-    }).join('')}${you.alive ? '' : '<button id="respecBtn">Respec</button>'}</div>`;
+      return `<button class="skill-row ${you.unspent > 0 ? 'ready' : ''}" data-skill="${k}" ${you.unspent > 0 ? '' : 'disabled'}><span>${skillLabel(k as SkillId)}${you.unspent > 0 ? ' +' : ''}</span><span class="chevs">${pips}</span></button>`;
+    }).join('')}</div>`;
     $('skillsToggle').onclick = () => setSkillsCollapsed(toggleCollapsed(skillsCollapsed));
     $('skills').querySelectorAll('button[data-skill]').forEach((btn) => {
       (btn as HTMLButtonElement).onclick = () => ws?.send(JSON.stringify({ type: 'skill', skill: (btn as HTMLElement).dataset.skill }));
     });
-    const respec = document.getElementById('respecBtn');
-    if (respec) respec.onclick = () => ws?.send(JSON.stringify({ type: 'respec' }));
     renderChat();
+  }
+
+  function updateSessionHints(): void {
+    const moving = sessionMoved || keys.has('w') || keys.has('a') || keys.has('s') || keys.has('d') || keys.has(' ');
+    if (moving) sessionMoved = true;
+    $('moveHint').classList.toggle('hidden', !sessionMoveHintVisible({ firstSpawnDone: false, moved: sessionMoved }) || !firstSpawnDone);
+    $('reloadHint').classList.toggle('hidden', !sessionReloadHintVisible({ shotOnce, reloadedOnce }));
   }
 
   function setSkillsCollapsed(collapsed: boolean): void {
@@ -425,12 +657,17 @@ if (!createdRenderer.ok) {
 
   function renderChat(): void {
     if (!lastSnap) return;
-    const log = $('chatLog');
-    log.innerHTML = (lastSnap.chat || [])
-      .slice(-12)
-      .map((m) => `<div class="${m.kind === 'join' ? 'chat-join' : 'chat-normal'}">${m.kind === 'join' ? m.text : `${m.from}: ${m.text}`}</div>`)
+    const now = performance.now();
+    const feed = $('chatFeed');
+    const lines = (lastSnap.chat || []).slice(-12);
+    for (const m of lines) if (!chatSeenAt.has(m.id)) chatSeenAt.set(m.id, now);
+    feed.innerHTML = lines
+      .map((m) => {
+        const opacity = chatLineOpacity(now - (chatSeenAt.get(m.id) || now));
+        if (opacity <= 0 && !chatOpen) return '';
+        return `<div class="${m.kind === 'join' ? 'chat-join' : 'chat-normal'}" style="opacity:${opacity}">${m.kind === 'join' ? m.text : `${m.from}: ${m.text}`}</div>`;
+      })
       .join('');
-    log.scrollTop = log.scrollHeight;
   }
 
   function interpAlpha(): number {
@@ -597,7 +834,7 @@ if (!createdRenderer.ok) {
           mx: (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0),
           mz: (keys.has('w') ? 1 : 0) - (keys.has('s') ? 1 : 0),
           yaw,
-          sprint: keys.has('shift'),
+          sprint: keys.has('shift') && localStamina > 1,
         },
         lastSnap.you.skills,
         streamer?.buildings ?? [],
@@ -612,11 +849,14 @@ if (!createdRenderer.ok) {
         chunkBusy = false;
       });
     }
+    const moving = keys.has('w') || keys.has('a') || keys.has('s') || keys.has('d');
+    localStamina = stepStamina(localStamina, keys.has('shift') && localStamina > 1, moving, dt);
     sendInput();
     syncMeshes();
     syncLoot();
     updateCamera();
     updateHud();
+    updateDeerTags();
     if (lastSnap && streamer && manifest) {
       const chunks = [...streamer.loaded.values()].map((x) => x.chunk);
       const you = localPose ? { ...lastSnap.you, x: localPose.x, z: localPose.z, yaw } : { ...lastSnap.you, yaw };
@@ -628,11 +868,13 @@ if (!createdRenderer.ok) {
         chunkSize: manifest.chunkSize,
       });
       if (mapOpen) {
+        const mapChunks = fullMapChunks || chunks;
         drawBigMap($('bigmapCanvas') as HTMLCanvasElement, {
           you,
           players: lastSnap.players,
-          chunks,
+          chunks: mapChunks,
           heat: lastSnap.heat,
+          chunkSize: manifest.chunkSize,
         });
       }
     }
@@ -646,58 +888,137 @@ if (!createdRenderer.ok) {
     audio.ui();
     connect(($('name') as HTMLInputElement).value);
   };
-  $('google').onclick = () => {
-    if (!googleEnabled) {
-      alert('Google sign-in activates once GOOGLE_CLIENT_ID is configured. Guest accounts work now.');
-      return;
+  async function finishGoogleSignIn(idToken: string) {
+    try {
+      const upgradeInSession = googleUpgradeInSession;
+      const result = await postGoogleIdToken(idToken, upgradeInSession ? token || undefined : undefined);
+      token = result.token;
+      localStorage.setItem(TOKEN_KEY, token);
+      accountKind = 'google';
+      syncGoogleButtons();
+      if (!upgradeInSession || !ws || ws.readyState !== WebSocket.OPEN) {
+        connect(result.name);
+      } else {
+        $('who').textContent = result.name;
+      }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Google sign-in failed');
     }
-    connect(($('name') as HTMLInputElement).value);
-    setTimeout(() => ws?.send(JSON.stringify({ type: 'upgradeGoogle' })), 400);
+  }
+
+  function explainGoogleUnavailable() {
+    alert('Google sign-in activates once GOOGLE_CLIENT_ID is configured. Guest accounts work now.');
+  }
+
+  $('google').onclick = () => {
+    audio.ui();
+    if (googleEnabled && googleClientId) return;
+    explainGoogleUnavailable();
   };
   $('camBtn').onclick = () => {
     firstPerson = !firstPerson;
   };
-  $('muteBtn').onclick = () => {
-    audio.setMuted(!audio.muted);
-    $('muteBtn').textContent = audio.muted ? 'Unmute' : 'Mute';
-  };
+  function applyVolumes() {
+    audio.setVolumes(
+      Number(($('volMaster') as HTMLInputElement).value) / 100,
+      Number(($('volMusic') as HTMLInputElement).value) / 100,
+      Number(($('volSfx') as HTMLInputElement).value) / 100,
+    );
+  }
+  function setSettingsOpen(open: boolean) {
+    settingsOpen = open;
+    $('settings').classList.toggle('hidden', !open);
+    if (open) document.exitPointerLock?.();
+  }
+  function setChatOpen(open: boolean) {
+    chatOpen = open;
+    $('chatInput').classList.toggle('hidden', !open);
+    if (open) {
+      document.exitPointerLock?.();
+      ($('chatInput') as HTMLInputElement).focus();
+    } else {
+      ($('chatInput') as HTMLInputElement).blur();
+    }
+  }
+  $('settingsBtn').onclick = () => setSettingsOpen(!settingsOpen);
+  $('settingsClose').onclick = () => setSettingsOpen(false);
+  $('volMaster').oninput = applyVolumes;
+  $('volMusic').oninput = applyVolumes;
+  $('volSfx').oninput = applyVolumes;
+  $('spawnRespec').onclick = () => ws?.send(JSON.stringify({ type: 'respec' }));
   $('creditsBtn').onclick = () => $('credits').classList.remove('hidden');
   $('creditsClose').onclick = () => $('credits').classList.add('hidden');
-  $('upgradeBtn').onclick = () => ws?.send(JSON.stringify({ type: 'upgradeGoogle' }));
+  $('upgradeBtn').onclick = () => {
+    if (googleEnabled && googleClientId) return;
+    explainGoogleUnavailable();
+  };
   $('bigmapClose').onclick = () => {
     mapOpen = false;
     $('bigmap').classList.add('hidden');
   };
   $('chatInput').addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      ($('chatInput') as HTMLInputElement).value = '';
+      setChatOpen(false);
+      return;
+    }
     if (e.key !== 'Enter') return;
     const input = $('chatInput') as HTMLInputElement;
     const text = input.value;
     input.value = '';
     if (text.trim()) ws?.send(JSON.stringify({ type: 'chat', text }));
-    input.blur();
+    setChatOpen(false);
   });
 
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (chatOpen) {
+        setChatOpen(false);
+        return;
+      }
+      if (mapOpen) {
+        mapOpen = false;
+        $('bigmap').classList.add('hidden');
+        return;
+      }
+      if (!$('credits').classList.contains('hidden')) return;
+      if (gameOpen()) setSettingsOpen(!settingsOpen);
+      return;
+    }
+    if (e.key === 'Enter' && gameOpen() && !chatOpen && !settingsOpen && !typingInField()) {
+      setChatOpen(true);
+      return;
+    }
     if (typingInField()) return;
     keys.add(e.key.toLowerCase());
+    if (['w', 'a', 's', 'd', ' '].includes(e.key.toLowerCase()) || e.key === ' ') sessionMoved = true;
+    if (e.key.toLowerCase() === 'r') reloadedOnce = true;
     if (e.key.toLowerCase() === 'v') firstPerson = !firstPerson;
     if (e.key.toLowerCase() === 'm' && gameOpen()) {
       mapOpen = !mapOpen;
       $('bigmap').classList.toggle('hidden', !mapOpen);
+      if (mapOpen) void loadFullMap();
     }
     if (e.key.toLowerCase() === 'k' && gameOpen()) setSkillsCollapsed(toggleCollapsed(skillsCollapsed));
     if (e.key.toLowerCase() === 't' && gameOpen()) setTeamsCollapsed(toggleCollapsed(teamsCollapsed));
     if (e.key >= '1' && e.key <= '5') ws?.send(JSON.stringify({ type: 'hotbar', slot: Number(e.key) }));
-    if (e.key.toLowerCase() === 'e') ws?.send(JSON.stringify({ type: 'interact' }));
   });
   window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
   window.addEventListener('mousedown', (e) => {
-    if (!gameOpen()) return;
+    if (!gameOpen() || settingsOpen || chatOpen) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, input, a, .panel, .modal')) return;
     if (!document.pointerLockElement) renderer.domElement.requestPointerLock?.();
+    if (clickPrefersInteract(aimedInteractable())) {
+      firing = false;
+      ws?.send(JSON.stringify({ type: 'interact' }));
+      return;
+    }
     firing = true;
     audio.shoot();
+    shotOnce = true;
   });
   window.addEventListener('mouseup', () => {
     firing = false;

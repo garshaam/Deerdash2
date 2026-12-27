@@ -51,13 +51,10 @@ describe('guest accounts in DATA_DIR', () => {
     expect(fs.existsSync(path.join(dir, 'deerdash2.sqlite'))).toBe(true);
   });
 
-  it('reports Google as disabled when env vars are missing', () => {
+  it('reports Google as disabled when GOOGLE_CLIENT_ID is missing', () => {
     const prevId = process.env.GOOGLE_CLIENT_ID;
-    const prevSecret = process.env.GOOGLE_CLIENT_SECRET;
     delete process.env.GOOGLE_CLIENT_ID;
-    delete process.env.GOOGLE_CLIENT_SECRET;
     expect(googleEnabled()).toBe(false);
     if (prevId) process.env.GOOGLE_CLIENT_ID = prevId;
-    if (prevSecret) process.env.GOOGLE_CLIENT_SECRET = prevSecret;
   });
 });

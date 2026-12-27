@@ -35,9 +35,79 @@ export const RARITY_HP: Record<Rarity, number> = {
   unique: 2.6,
 };
 
-export function deerMaxHp(type: DeerType, rarity: Rarity, hotspot: boolean): number {
+export function deerMaxHp(type: DeerType, rarity: Rarity, hotspot: boolean, power = 1): number {
   const hot = hotspot ? 1.35 : 1;
-  return Math.round(DEER_DEFS[type].hp * RARITY_HP[rarity] * hot);
+  const scaled = 1 + Math.max(0, power - 1) * 0.08;
+  return Math.round(DEER_DEFS[type].hp * RARITY_HP[rarity] * hot * scaled);
+}
+
+export const AFFIX_IDS = ['frost', 'hasted', 'blink', 'arcane', 'vampiric', 'shocking'] as const;
+export type DeerAffix = (typeof AFFIX_IDS)[number];
+
+const AFFIX_LABEL: Record<DeerAffix, string> = {
+  frost: 'Frost',
+  hasted: 'Hasted',
+  blink: 'Blinking',
+  arcane: 'Arcane',
+  vampiric: 'Vampiric',
+  shocking: 'Shocking',
+};
+
+export function pickAffixes(rarity: Rarity, rng: () => number): DeerAffix[] {
+  const count = rarity === 'unique' ? 3 : rarity === 'rare' ? 2 : rarity === 'magic' ? 1 : 0;
+  const pool = [...AFFIX_IDS];
+  const picked: DeerAffix[] = [];
+  for (let i = 0; i < count && pool.length; i++) {
+    const idx = Math.min(pool.length - 1, Math.floor(rng() * pool.length));
+    picked.push(pool.splice(idx, 1)[0]);
+  }
+  return picked;
+}
+
+export function deerDisplayName(type: DeerType, rarity: Rarity, affixes: DeerAffix[] = []): string {
+  const prefix = affixes.map((a) => AFFIX_LABEL[a]).join(' ');
+  const base = DEER_DEFS[type].name;
+  return prefix ? `${prefix} ${base}` : `${rarity === 'common' ? '' : ''}${base}`.trim();
+}
+
+export function rarityNameColor(rarity: Rarity): string {
+  if (rarity === 'magic') return '#4d7cff';
+  if (rarity === 'rare') return '#f0d24a';
+  if (rarity === 'unique') return '#ff8a2a';
+  return '#f4f1e6';
+}
+
+export function averageDeerPower(
+  x: number,
+  z: number,
+  origin: { x: number; z: number },
+  worldSize: { width: number; depth: number },
+): number {
+  const span = Math.hypot(worldSize.width, worldSize.depth) || 1;
+  const t = Math.min(1, Math.hypot(x - origin.x, z - origin.z) / (span * 0.45));
+  return Math.round((1 + t * 11) * 10) / 10;
+}
+
+export function packSize(rng: () => number): number {
+  return 3 + Math.floor(rng() * 10);
+}
+
+export function packTypes(rng: () => number, hotspot: boolean): DeerType[] {
+  const first = pickDeerType(rng, hotspot);
+  if (rng() < 0.45) return [first];
+  let second = pickDeerType(rng, hotspot);
+  if (second === first) second = pickDeerType(rng, hotspot);
+  return second === first ? [first] : [first, second];
+}
+
+export function nearbyAggroIds(
+  source: { id: string; x: number; z: number },
+  deer: { id: string; x: number; z: number }[],
+  radius: number,
+): string[] {
+  return deer
+    .filter((d) => d.id !== source.id && dist(d.x, d.z, source.x, source.z) <= radius)
+    .map((d) => d.id);
 }
 
 export function pickDeerType(rng: () => number, hotspot: boolean): DeerType {

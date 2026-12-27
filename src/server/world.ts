@@ -19,12 +19,19 @@ import { circleHitsBuildingWalls, isInsideEnterable, pointInPolygon, resolveMove
 import {
   ALL_DEER_TYPES,
   DEER_DEFS,
+  averageDeerPower,
   canRespawnAt,
+  deerDisplayName,
   deerMaxHp,
-  pickDeerType,
+  nearbyAggroIds,
+  packSize,
+  packTypes,
+  pickAffixes,
   pickRarity,
   taserAttractsDeer,
+  type DeerAffix,
 } from '../shared/deerRules.js';
+import { MAX_STAMINA, stepStamina } from '../shared/hudFormat.js';
 import { chunkCoord, dist } from '../shared/geo.js';
 import { moveFromInput } from '../shared/movement.js';
 import {
@@ -87,6 +94,8 @@ type LivePlayer = {
   lastHitBy: string | null;
   alive: boolean;
   needsSpawn: boolean;
+  stamina: number;
+  slowUntil: number;
   input: InputState;
   events: GameEvent[];
 };
@@ -110,6 +119,11 @@ type LiveDeer = {
   aggroUntil: number;
   deadUntil: number;
   level: number;
+  affixes: DeerAffix[];
+  packId: string;
+  hurtUntil: number;
+  chargeAt: number;
+  blinkAt: number;
 };
 
 type LiveProj = {
@@ -143,7 +157,8 @@ type GroundDrop = {
 
 type Team = { id: string; name: string; members: Set<string>; pending: Map<string, string> };
 
-const MAX_DEER = 520;
+const MAX_DEER = 780;
+const PACK_AGGRO_RADIUS = 32;
 
 const emptyInput = (): InputState => ({
   seq: 0,
@@ -216,6 +231,8 @@ export class World {
       lastHitBy: null,
       alive: (account.hp || maxHp) > 0,
       needsSpawn: true,
+      stamina: MAX_STAMINA,
+      slowUntil: 0,
       input: emptyInput(),
       events: [],
     };
@@ -239,6 +256,12 @@ export class World {
     if (p.teamId) this.teams.get(p.teamId)?.members.delete(p.id);
     for (const team of this.teams.values()) team.pending.delete(id);
     this.players.delete(id);
+  }
+
+  applyAccountIdentity(account: Account): void {
+    const p = this.players.get(account.id);
+    if (!p) return;
+    p.name = account.displayName;
   }
 
   persist(p: LivePlayer): void {
@@ -287,6 +310,8 @@ export class World {
     p.weapon = 'basic_pistol';
     p.hotbar[0] = 'basic_pistol';
     p.mag = WEAPONS.basic_pistol.magSize;
+    p.stamina = MAX_STAMINA;
+    p.slowUntil = 0;
   }
 
   setHotbar(id: string, slot: number): void {
@@ -314,10 +339,6 @@ export class World {
       this.spillChestLoot(chest, Math.random() < 0.35 + p.skills.lootLuck * 0.04, p.x, p.z);
       p.events.push({ kind: 'loot', text: 'Opened a chest' });
       return;
-    }
-    if (p.hp < p.maxHp) {
-      p.hp = Math.min(p.maxHp, p.hp + 25);
-      p.events.push({ kind: 'loot', text: 'Used a bandage' });
     }
   }
 
@@ -477,6 +498,9 @@ export class World {
         hp: d.hp,
         maxHp: d.maxHp,
         state: d.state,
+        affixes: d.affixes,
+        name: deerDisplayName(d.type, d.rarity, d.affixes),
+        hurtUntil: d.hurtUntil,
       });
     }
     const heat: HeatCell[] = [...heatMap.entries()].map(([k, density]) => {
@@ -499,6 +523,7 @@ export class World {
         hotbar: you.hotbar,
         lastHitBy: you.lastHitBy,
         insideBuildingId: inside?.id ?? null,
+        stamina: you.stamina,
       },
       players,
       deer,
@@ -528,7 +553,7 @@ export class World {
     const teammates = p?.teamId
       ? [...this.players.values()]
           .filter((o) => o.teamId === p.teamId && o.id !== p.id && o.alive)
-          .map((o) => ({ id: o.id, name: o.name }))
+          .map((o) => ({ id: o.id, name: o.name, x: o.x, z: o.z }))
       : [];
     return { type: 'needSpawn', spawns: this.map.manifest.spawns, teammates };
   }
@@ -569,7 +594,11 @@ export class World {
     const input = p.input;
     p.yaw = input.yaw;
     p.pitch = input.pitch;
-    const speed = (input.sprint ? SPRINT_SPEED : WALK_SPEED) * moveSpeedMul(p.skills);
+    const moving = Math.hypot(input.mx, input.mz) > 0.05;
+    const canSprint = input.sprint && p.stamina > 1;
+    p.stamina = stepStamina(p.stamina, canSprint, moving, TICK_DT);
+    const slow = this.now < p.slowUntil ? 0.55 : 1;
+    const speed = (canSprint ? SPRINT_SPEED : WALK_SPEED) * moveSpeedMul(p.skills) * slow;
     const moved = moveFromInput(input.mx, input.mz, p.yaw);
     const wx = moved.x;
     const wz = moved.z;
@@ -668,6 +697,16 @@ export class World {
       return;
     }
     d.yaw = Math.atan2(target.x - d.x, target.z - d.z);
+    const haste = d.affixes.includes('hasted') ? 1.4 : 1;
+    if (d.affixes.includes('blink') && this.now >= d.blinkAt && best > 6) {
+      d.blinkAt = this.now + 3800;
+      d.x = target.x + Math.sin(d.yaw + 1.2) * 5;
+      d.z = target.z + Math.cos(d.yaw + 1.2) * 5;
+      d.state = 'blink';
+    }
+    if (d.affixes.includes('shocking') && best < 4.2 && this.now - d.lastAttack > 900) {
+      this.hurtPlayer(target, Math.max(4, def.damage * 0.35), d.id);
+    }
     if (d.type === 'helicop') {
       if (d.state !== 'slam' && best < 22) {
         d.state = 'fly';
@@ -679,46 +718,113 @@ export class World {
       }
       if (d.state === 'slam') {
         d.y = Math.max(0, d.y - 22 * TICK_DT);
-        d.x += Math.sin(d.yaw) * def.speed * 1.4 * TICK_DT;
-        d.z += Math.cos(d.yaw) * def.speed * 1.4 * TICK_DT;
+        d.x += Math.sin(d.yaw) * def.speed * 1.4 * haste * TICK_DT;
+        d.z += Math.cos(d.yaw) * def.speed * 1.4 * haste * TICK_DT;
         if (d.y <= 0.05) {
           for (const p of this.players.values()) {
-            if (p.alive && dist(d.x, d.z, p.x, p.z) < 6) this.hurtPlayer(p, def.damage, d.id);
+            if (p.alive && dist(d.x, d.z, p.x, p.z) < 6) this.hurtDeerTarget(p, d, def.damage);
           }
           d.state = 'chase';
         }
         return;
       }
     }
-    if (def.ranged && best < 32 && best > 8) {
-      d.state = 'shoot';
-      if (this.now - d.lastAttack > 1100) {
+    if (d.type === 'fast' && best < 16 && best > 5 && this.now - d.lastAttack > 1400) {
+      d.state = 'leap';
+      d.y = Math.min(3.2, d.y + 10 * TICK_DT);
+      d.x += Math.sin(d.yaw) * def.speed * 1.6 * haste * TICK_DT;
+      d.z += Math.cos(d.yaw) * def.speed * 1.6 * haste * TICK_DT;
+      if (best < def.radius + 1.1) {
+        d.lastAttack = this.now;
+        this.hurtDeerTarget(target, d, def.damage);
+        d.y = 0;
+      }
+      return;
+    }
+    if (def.ranged) {
+      d.state = best < 12 ? 'kite' : 'shoot';
+      const side = Math.sin(this.tick / 18 + d.homeX) > 0 ? 1 : -1;
+      if (best < 12) {
+        d.x -= Math.sin(d.yaw) * def.speed * haste * TICK_DT;
+        d.z -= Math.cos(d.yaw) * def.speed * haste * TICK_DT;
+      } else if (best > 26) {
+        d.x += Math.sin(d.yaw) * def.speed * haste * TICK_DT;
+        d.z += Math.cos(d.yaw) * def.speed * haste * TICK_DT;
+      }
+      d.x += Math.cos(d.yaw) * side * def.speed * 0.7 * TICK_DT;
+      d.z -= Math.sin(d.yaw) * side * def.speed * 0.7 * TICK_DT;
+      if (best < 34 && this.now - d.lastAttack > 1100) {
         d.lastAttack = this.now;
         const speed = d.type === 'magical' ? 28 : 34;
-        this.projectiles.set(randomUUID(), {
-          id: randomUUID(),
-          owner: d.id,
-          ownerKind: 'deer',
-          x: d.x,
-          y: 1.4,
-          z: d.z,
-          vx: Math.sin(d.yaw) * speed,
-          vy: 0,
-          vz: Math.cos(d.yaw) * speed,
-          damage: def.damage,
-          ttl: 1.6,
-          vsPlayer: true,
-        });
+        this.spawnDeerBolt(d, speed, 0, def.damage);
+        if (d.affixes.includes('arcane')) this.spawnDeerBolt(d, 18, 10, def.damage * 0.8);
       }
-    } else {
-      d.state = 'chase';
-      d.x += Math.sin(d.yaw) * def.speed * TICK_DT;
-      d.z += Math.cos(d.yaw) * def.speed * TICK_DT;
-      d.y = Math.max(0, d.y - 6 * TICK_DT);
-      if (best < def.radius + 0.9 && this.now - d.lastAttack > 800) {
+      return;
+    }
+    const bull = d.type === 'rabid' || d.type === 'destroyer' || d.type === 'big_slow';
+    if (bull && best < 18 && best > 6) {
+      if (d.chargeAt === 0) d.chargeAt = this.now + 450;
+      if (this.now < d.chargeAt) {
+        d.state = 'telegraph';
+        return;
+      }
+      d.state = 'charge';
+      d.x += Math.sin(d.yaw) * def.speed * 2.1 * haste * TICK_DT;
+      d.z += Math.cos(d.yaw) * def.speed * 2.1 * haste * TICK_DT;
+      if (best < def.radius + 1 && this.now - d.lastAttack > 800) {
         d.lastAttack = this.now;
-        this.hurtPlayer(target, def.damage, d.id);
+        d.chargeAt = 0;
+        this.hurtDeerTarget(target, d, def.damage * 1.15);
       }
+      return;
+    }
+    d.chargeAt = 0;
+    d.state = 'chase';
+    const pack = [...this.deer.values()].filter((o) => o.packId === d.packId && o.hp > 0);
+    const flank = pack.length > 1 ? ((pack.findIndex((o) => o.id === d.id) % 2) * 2 - 1) * 0.45 : 0;
+    const yaw = d.yaw + flank;
+    d.x += Math.sin(yaw) * def.speed * haste * TICK_DT;
+    d.z += Math.cos(yaw) * def.speed * haste * TICK_DT;
+    d.y = Math.max(0, d.y - 6 * TICK_DT);
+    if (best < def.radius + 0.9 && this.now - d.lastAttack > 800) {
+      d.lastAttack = this.now;
+      this.hurtDeerTarget(target, d, def.damage);
+    }
+  }
+
+  private spawnDeerBolt(d: LiveDeer, speed: number, vy: number, damage: number): void {
+    const id = randomUUID();
+    this.projectiles.set(id, {
+      id,
+      owner: d.id,
+      ownerKind: 'deer',
+      x: d.x,
+      y: 1.4,
+      z: d.z,
+      vx: Math.sin(d.yaw) * speed,
+      vy,
+      vz: Math.cos(d.yaw) * speed,
+      damage,
+      ttl: vy > 0 ? 2.2 : 1.6,
+      vsPlayer: true,
+    });
+  }
+
+  private hurtDeerTarget(p: LivePlayer, d: LiveDeer, amount: number): void {
+    this.hurtPlayer(p, amount, d.id);
+    if (d.affixes.includes('frost')) p.slowUntil = this.now + 1800;
+    if (d.affixes.includes('vampiric')) d.hp = Math.min(d.maxHp, d.hp + amount * 0.35);
+  }
+
+  private alertNearbyDeer(source: LiveDeer): void {
+    source.aggroUntil = this.now + 8000;
+    source.hurtUntil = this.now + 4000;
+    const living = [...this.deer.values()].filter((d) => d.hp > 0).map((d) => ({ id: d.id, x: d.x, z: d.z }));
+    for (const id of nearbyAggroIds(source, living, PACK_AGGRO_RADIUS)) {
+      const other = this.deer.get(id);
+      if (!other) continue;
+      other.aggroUntil = this.now + 8000;
+      other.state = 'aggro';
     }
   }
 
@@ -737,6 +843,7 @@ export class World {
         if (d.hp <= 0) continue;
         if (dist(pr.x, pr.z, d.x, d.z) < DEER_DEFS[d.type].radius + 0.5 && Math.abs(pr.y - (d.y + 1)) < 2) {
           d.hp -= pr.damage;
+          this.alertNearbyDeer(d);
           this.projectiles.delete(pr.id);
           if (d.hp <= 0 && owner) this.killDeer(owner, d);
           return;
@@ -913,19 +1020,31 @@ export class World {
   }
 
   private spawnPack(x: number, z: number, hotspot: boolean, minLevel: number): void {
-    const count = hotspot ? 4 : 2;
+    const count = packSize(Math.random);
+    const types = packTypes(Math.random, hotspot);
+    const packId = randomUUID();
     for (let i = 0; i < count; i++) {
       if (this.deer.size >= MAX_DEER) return;
       const ang = (i / count) * Math.PI * 2;
-      const rad = i === 0 ? 0 : 6 + i * 2;
-      this.spawnDeerAt(x + Math.cos(ang) * rad, z + Math.sin(ang) * rad, hotspot, minLevel);
+      const rad = i === 0 ? 0 : 6 + i * 1.6;
+      const type = types[i % types.length];
+      this.spawnDeerAt(x + Math.cos(ang) * rad, z + Math.sin(ang) * rad, hotspot, minLevel, type, packId);
     }
   }
 
-  private spawnDeerAt(x: number, z: number, hotspot: boolean, minLevel: number): void {
-    const type = pickDeerType(Math.random, hotspot);
+  private spawnDeerAt(
+    x: number,
+    z: number,
+    hotspot: boolean,
+    minLevel: number,
+    type = packTypes(Math.random, hotspot)[0],
+    packId = randomUUID(),
+  ): void {
     const rarity = pickRarity(Math.random, hotspot, 0);
-    const hp = deerMaxHp(type, rarity, hotspot);
+    const origin = this.map.manifest.spawns[0] || this.map.defaultSpawn();
+    const power = averageDeerPower(x, z, origin, this.map.manifest.worldSize);
+    const hp = deerMaxHp(type, rarity, hotspot, power);
+    const affixes = pickAffixes(rarity, Math.random);
     const id = randomUUID();
     this.deer.set(id, {
       id,
@@ -945,7 +1064,12 @@ export class World {
       lastAttack: 0,
       aggroUntil: 0,
       deadUntil: 0,
-      level: minLevel + (hotspot ? 3 : 0),
+      level: Math.max(minLevel, Math.round(power)) + (hotspot ? 1 : 0),
+      affixes,
+      packId,
+      hurtUntil: 0,
+      chargeAt: 0,
+      blinkAt: 0,
     });
   }
 

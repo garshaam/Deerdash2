@@ -23,6 +23,7 @@ export type ServerMessage =
       playerId: string;
       token: string;
       name: string;
+      kind: 'guest' | 'google';
       googleEnabled: boolean;
       mapId: string;
       needsSpawn: boolean;
@@ -41,6 +42,7 @@ export type ServerMessage =
         hotbar: (WeaponId | null)[];
         lastHitBy: string | null;
         insideBuildingId: string | null;
+        stamina: number;
       };
       players: PublicPlayer[];
       deer: PublicDeer[];
@@ -57,7 +59,7 @@ export type ServerMessage =
       chat: ChatLine[];
       events: GameEvent[];
     }
-  | { type: 'needSpawn'; spawns: { id: string; label: string; x: number; z: number }[]; teammates: { id: string; name: string }[] }
+  | { type: 'needSpawn'; spawns: { id: string; label: string; x: number; z: number }[]; teammates: { id: string; name: string; x: number; z: number }[] }
   | { type: 'googleUpgrade'; url: string | null; message: string };
 
 export type ChatLine = {

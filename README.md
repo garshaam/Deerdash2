@@ -65,24 +65,25 @@ npm run generate-map -- --config maps/configs/mequon-madness.json --out maps/meq
 
 City configs set the bounding box, `scale` (`1.5` means 1 real meter = 1.5 world units), fake landmark/business names, enterable rules, spawn points, and hotspot rules. Real business names are never written to minimap labels. Default spawn is **Cowy Mooey**.
 
-## Google OAuth (optional)
+## Google sign-in (optional)
 
-Guest accounts work with no extra setup. To enable Google sign-in and mid-session guest upgrade:
+Guest accounts work with no extra setup. To enable Google sign-in and mid-session guest upgrade, set only the client ID:
 
 ```powershell
 $env:GOOGLE_CLIENT_ID='your-client-id'
-$env:GOOGLE_CLIENT_SECRET='your-client-secret'
 ```
 
-Authorized redirect URI: `https://<your-host>/auth/google/callback` (or `http://127.0.0.1:9003/auth/google/callback` locally). If the env vars are missing, the Google button explains that it activates once `GOOGLE_CLIENT_ID` is configured.
+In Google Cloud, add the game origin under **Authorized JavaScript origins** (for example `http://127.0.0.1:9003` locally, or `https://<your-host>` in production). No `GOOGLE_CLIENT_SECRET` and no redirect URI are required. The browser uses Google Identity Services to obtain an ID token; the server verifies that token and links the account. If `GOOGLE_CLIENT_ID` is missing, the Google button explains that it activates once the client ID is configured.
 
 ## Controls
 
 - WASD move, Shift sprint, Space jump
-- Mouse look / fire, R reload, 1-5 hotbar, E interact
+- Mouse look / fire, R reload, 1-5 hotbar
+- Left-click a chest or ground loot to open or pick it up; that click does not fire
+- Enter opens chat, Esc cancels chat or toggles Settings
 - V toggles first-person / third-person
 - K collapses or expands Skills, T collapses or expands Teams
-- M opens the big map
+- M opens the full Mequon map
 
 Enterable buildings have open doorways and stay seamless (no loading screen). Roofs stay solid indoors. In third person, the camera pulls in so it does not clip through ceilings or walls.
 

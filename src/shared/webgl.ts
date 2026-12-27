@@ -1,5 +1,5 @@
 export type WebGLAttempt = {
-  context: 'webgl2' | 'webgl';
+  context: 'webgl2';
   antialias: boolean;
   powerPreference: 'default' | 'high-performance' | 'low-power';
   failIfMajorPerformanceCaveat: boolean;
@@ -14,12 +14,6 @@ export const WEBGL_ATTEMPTS: WebGLAttempt[] = [
   },
   {
     context: 'webgl2',
-    antialias: false,
-    powerPreference: 'default',
-    failIfMajorPerformanceCaveat: false,
-  },
-  {
-    context: 'webgl',
     antialias: false,
     powerPreference: 'default',
     failIfMajorPerformanceCaveat: false,

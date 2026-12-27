@@ -6,7 +6,7 @@ import { TICK_HZ } from '../shared/constants.js';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.js';
 import { createGuest, findByToken, googleEnabled } from './accounts.js';
 import { closeDb, openDb } from './db.js';
-import { googleUpgradePayload, handleGoogleCallback, handleGoogleStart } from './googleAuth.js';
+import { googleUpgradePayload, handleAuthConfig, handleGoogleIdToken, readCookie } from './googleAuth.js';
 import { clientDir, dataDir, mapsDir } from './paths.js';
 import { World } from './world.js';
 
@@ -64,18 +64,19 @@ export function createGameServer(): GameServer {
       res.end('ok');
       return;
     }
-    if (req.method === 'GET' && url.pathname === '/api/config') {
+    if (req.method === 'GET' && (url.pathname === '/api/config' || url.pathname === '/api/auth/config')) {
+      if (url.pathname === '/api/auth/config') {
+        handleAuthConfig(req, res);
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ googleEnabled: googleEnabled(), mapId: world.map.manifest.id }));
+      res.end(JSON.stringify({ googleEnabled: googleEnabled(), googleClientId: process.env.GOOGLE_CLIENT_ID || null, mapId: world.map.manifest.id }));
       return;
     }
-    if (req.method === 'GET' && url.pathname === '/auth/google') {
-      handleGoogleStart(req, res, url);
-      return;
-    }
-    if (req.method === 'GET' && url.pathname === '/auth/google/callback') {
-      handleGoogleCallback(req, res, url).catch(() => {
-        res.writeHead(500).end('OAuth error');
+    if (req.method === 'POST' && url.pathname === '/api/auth/google') {
+      handleGoogleIdToken(req, res, (account) => world.applyAccountIdentity(account)).catch(() => {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Google sign-in failed' }));
       });
       return;
     }
@@ -105,8 +106,8 @@ export function createGameServer(): GameServer {
   });
 
   const wss = new WebSocketServer({ server });
-  wss.on('connection', (ws) => {
-    const client: Client = { ws, playerId: null, token: null };
+  wss.on('connection', (ws, req) => {
+    const client: Client = { ws, playerId: null, token: readCookie(req, 'deerdash2_session') };
     clients.add(client);
     ws.on('message', (raw) => {
       let msg: ClientMessage;
@@ -126,7 +127,7 @@ export function createGameServer(): GameServer {
 
   function handleMessage(client: Client, msg: ClientMessage): void {
     if (msg.type === 'hello') {
-      let account = msg.token ? findByToken(msg.token) : null;
+      let account = msg.token ? findByToken(msg.token) : client.token ? findByToken(client.token) : null;
       if (!account) account = createGuest(msg.name || 'Guest Deer');
       if (client.playerId) world.removePlayer(client.playerId, false);
       const added = world.addPlayer(account);
@@ -141,6 +142,7 @@ export function createGameServer(): GameServer {
         playerId: added.id,
         token: account.sessionToken,
         name: account.displayName,
+        kind: account.kind,
         googleEnabled: googleEnabled(),
         mapId: world.map.manifest.id,
         needsSpawn: true,
@@ -164,7 +166,7 @@ export function createGameServer(): GameServer {
     else if (msg.type === 'teamLeave') world.leaveTeam(id);
     else if (msg.type === 'chat') world.chatMessage(id, msg.text);
     else if (msg.type === 'upgradeGoogle') {
-      send(client.ws, { type: 'googleUpgrade', ...googleUpgradePayload(client.token || '') });
+      send(client.ws, { type: 'googleUpgrade', ...googleUpgradePayload() });
     }
   }
 

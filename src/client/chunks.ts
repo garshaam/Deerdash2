@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { doorwayEdgeIndex } from '../shared/buildings.js';
+import { distToSegment } from '../shared/collision.js';
 import { nearbyChunks, diffChunks } from '../shared/chunkStream.js';
 import { chunkKey } from '../shared/geo.js';
 import type { BuildingFeature, MapChunk, MapManifest } from '../shared/types.js';
@@ -218,19 +220,18 @@ function wallBox(
 function addEnterableWalls(g: THREE.Group, b: BuildingFeature, material: THREE.Material): void {
   const door = b.doorway;
   const thickness = 0.46;
+  const doorEdge = door ? doorwayEdgeIndex(b.pts, door) : -1;
   for (let i = 0; i < b.pts.length - 1; i++) {
     const a = b.pts[i];
     const c = b.pts[i + 1];
     const edgeLen = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1;
-    const onDoorEdge =
-      door &&
-      Math.hypot((a[0] + c[0]) / 2 - door.x, (a[1] + c[1]) / 2 - door.z) < edgeLen * 0.55 + 1.2;
-    if (door && onDoorEdge) {
+    if (door && i === doorEdge) {
       const ux = (c[0] - a[0]) / edgeLen;
       const uz = (c[1] - a[1]) / edgeLen;
+      const projected = distToSegment(door.x, door.z, a[0], a[1], c[0], c[1]);
       const half = Math.min(door.width * 0.5, edgeLen * 0.42);
-      const leftEnd: [number, number] = [door.x - ux * half, door.z - uz * half];
-      const rightStart: [number, number] = [door.x + ux * half, door.z + uz * half];
+      const leftEnd: [number, number] = [projected.x - ux * half, projected.z - uz * half];
+      const rightStart: [number, number] = [projected.x + ux * half, projected.z + uz * half];
       const left = wallBox(a[0], a[1], leftEnd[0], leftEnd[1], b.height, 0, thickness, material);
       const right = wallBox(rightStart[0], rightStart[1], c[0], c[1], b.height, 0, thickness, material);
       if (left) g.add(left);

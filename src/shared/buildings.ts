@@ -2,6 +2,19 @@ import { MAP_SCALE } from './constants.js';
 import { distToSegment, polygonCentroid } from './collision.js';
 import type { BuildingFeature, Doorway, InteriorCover } from './types.js';
 
+export function doorwayEdgeIndex(pts: [number, number][], door: { x: number; z: number }): number {
+  let best = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const hit = distToSegment(door.x, door.z, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+    if (hit.dist < bestDist) {
+      bestDist = hit.dist;
+      best = i;
+    }
+  }
+  return bestDist <= 1.2 ? best : -1;
+}
+
 export function makeDoorway(pts: [number, number][], scale = MAP_SCALE): Doorway {
   let bestI = 0;
   let bestLen = -1;

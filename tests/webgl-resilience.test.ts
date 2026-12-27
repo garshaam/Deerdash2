@@ -7,7 +7,7 @@ import {
 } from '../src/shared/webgl.ts';
 
 describe('resilient WebGL startup', () => {
-  it('tries normal WebGL2 first, then lighter settings, then WebGL1', () => {
+  it('tries normal WebGL2 first, then lighter WebGL2 settings', () => {
     expect(WEBGL_ATTEMPTS).toEqual([
       {
         context: 'webgl2',
@@ -17,12 +17,6 @@ describe('resilient WebGL startup', () => {
       },
       {
         context: 'webgl2',
-        antialias: false,
-        powerPreference: 'default',
-        failIfMajorPerformanceCaveat: false,
-      },
-      {
-        context: 'webgl',
         antialias: false,
         powerPreference: 'default',
         failIfMajorPerformanceCaveat: false,
@@ -41,16 +35,14 @@ describe('resilient WebGL startup', () => {
     expect(seen).toEqual(['webgl2:true', 'webgl2:false']);
   });
 
-  it('tries WebGL1 after WebGL2 attempts fail', () => {
-    const seen: string[] = [];
+  it('stops after the lighter WebGL2 attempt fails', () => {
+    const seen: boolean[] = [];
     const result = createWithFallback(WEBGL_ATTEMPTS, (attempt) => {
-      seen.push(attempt.context);
-      if (attempt.context === 'webgl2') throw new Error('WebGL2 unavailable');
-      return { id: 'webgl1' };
+      seen.push(attempt.antialias);
+      throw new Error('WebGL2 unavailable');
     });
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value).toEqual({ id: 'webgl1' });
-    expect(seen).toEqual(['webgl2', 'webgl2', 'webgl']);
+    expect(result.ok).toBe(false);
+    expect(seen).toEqual([true, false]);
   });
 
   it('catches a total WebGL failure instead of throwing', () => {
