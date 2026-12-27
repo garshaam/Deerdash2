@@ -17,6 +17,10 @@ export function skillChevrons(level: number, slots = 5): boolean[] {
   return Array.from({ length: slots }, (_, i) => i < level);
 }
 
+export function teamPanelHoldRender(inputFocused: boolean, teamId: string | null): boolean {
+  return inputFocused && !teamId;
+}
+
 export function ammoLabel(weapon: WeaponId, mag: number, ammo: number): string {
   const def = WEAPONS[weapon];
   const reserve = def.infiniteAmmo ? '∞' : String(Math.max(0, ammo));

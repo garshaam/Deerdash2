@@ -144,6 +144,8 @@ function mergeStaticMeshes(group: THREE.Group): void {
     const baked = meshes.map((mesh) => {
       const geo = mesh.geometry.clone();
       geo.applyMatrix4(mesh.matrix);
+      if (geo.getAttribute('uv')) geo.deleteAttribute('uv');
+      if (geo.getAttribute('uv1')) geo.deleteAttribute('uv1');
       return geo;
     });
     const merged = mergeGeometries(baked, false);

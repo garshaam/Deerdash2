@@ -9,7 +9,7 @@ function wsUrl(): string {
 }
 import type { MapManifest, Skills } from '../shared/types.js';
 import { SKILL_IDS, type SkillId } from '../shared/constants.js';
-import { ammoLabel, skillChevrons, skillLabel } from '../shared/hudFormat.js';
+import { ammoLabel, skillChevrons, skillLabel, teamPanelHoldRender } from '../shared/hudFormat.js';
 import { WEAPONS } from '../shared/weapons.js';
 import { GameAudio } from './audio.js';
 import { ChunkStreamer } from './chunks.js';
@@ -107,6 +107,7 @@ let lastFrame = performance.now();
 let chunkBusy = false;
 let mapOpen = false;
 let hudKey = '';
+let teamsKey = '';
 const remotePrev = new Map<string, Pose>();
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -285,10 +286,9 @@ function updateHud() {
     skills: you.skills,
     unspent: you.unspent,
     alive: you.alive,
-    team: you.teamId,
-    teams: lastSnap.teams,
     chat: lastSnap.chat?.length,
   });
+  syncTeamsPanel();
   if (nextKey === hudKey) return;
   hudKey = nextKey;
   const hotbar = $('hotbar');
@@ -310,9 +310,17 @@ function updateHud() {
   });
   const respec = document.getElementById('respecBtn');
   if (respec) respec.onclick = () => ws?.send(JSON.stringify({ type: 'respec' }));
-  const teamInputFocused = document.activeElement instanceof HTMLInputElement && $('teams').contains(document.activeElement);
-  if (!teamInputFocused) renderTeams();
   renderChat();
+}
+
+function syncTeamsPanel(): void {
+  if (!lastSnap) return;
+  const inputFocused = document.activeElement instanceof HTMLInputElement && document.activeElement.id === 'teamName';
+  if (teamPanelHoldRender(inputFocused, lastSnap.you.teamId)) return;
+  const nextTeamsKey = JSON.stringify({ teamId: lastSnap.you.teamId, teams: lastSnap.teams });
+  if (nextTeamsKey === teamsKey) return;
+  teamsKey = nextTeamsKey;
+  renderTeams();
 }
 
 function renderTeams(): void {
