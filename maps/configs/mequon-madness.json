@@ -1,0 +1,70 @@
+{
+  "id": "mequon-madness",
+  "name": "Mequon Madness",
+  "bbox": {
+    "south": 43.2,
+    "west": -88.02875,
+    "north": 43.264,
+    "east": -87.85
+  },
+  "scale": 1.5,
+  "chunkSize": 1024,
+  "overpassEndpoints": [
+    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
+  ],
+  "defaultSpawnId": "cowy-mooey",
+  "fakeNames": {
+    "Piggly Wiggly": "Cowy Mooey",
+    "Kwik Trip": "Zoomy Stop",
+    "Sendik's": "Benny's Basket",
+    "Sendik's Food Market": "Benny's Basket",
+    "Walgreens": "Sniffle Shelf",
+    "CVS Pharmacy": "Pill Pocket",
+    "Target": "Dart Barn",
+    "Meijer": "Mega Basket",
+    "ALDI": "Deal Den",
+    "McDonald's": "Burger Barn",
+    "Starbucks": "Bean Hut",
+    "Walmart": "Wally's Warehouse",
+    "Pick 'n Save": "Pick and Grin",
+    "Metro Market": "Metro Munch",
+    "BP": "Zoomy Stop Express",
+    "Citgo": "Zoomy Stop Citgo-Nope",
+    "Associated Bank": "Piggy Bank Barn",
+    "BMO": "Moose Bank",
+    "BMO Harris Bank": "Moose Bank",
+    "Chase": "Chase the Deer Bank",
+    "Blain's Farm & Fleet": "Tractor Corral",
+    "Cafe Hollander": "Hollandaise Hut",
+    "Colectivo Coffee - Mequon": "Collective Beans",
+    "Colectivo of Grafton": "Collective Beans North",
+    "Collectivo Coffee": "Collective Beans",
+    "Ascension Columbia St. Mary's Hospital": "Moo Mercy Clinic",
+    "Ascension Columbia St. Mary's Hospital Ozaukee": "Moo Mercy Hospital",
+    "Aurora Medical Center - Grafton": "Glow-up Grafton Clinic",
+    "Aurora Medical Center in Grafton": "Glow-up Grafton Clinic"
+  },
+  "groceryKinds": ["supermarket", "grocery", "convenience"],
+  "hotspotKinds": ["department_store", "retail", "warehouse", "mall", "hospital", "fuel", "car_wash"],
+  "enterableKinds": ["supermarket", "convenience", "retail", "warehouse", "house", "residential", "commercial", "yes", "shop"],
+  "spawns": [
+    { "id": "cowy-mooey", "label": "Cowy Mooey", "lat": 43.2204608, "lon": -87.9845844 },
+    { "id": "zoomy-stop-south", "label": "Zoomy Stop", "lat": 43.2062291, "lon": -87.9714765 },
+    { "id": "highland-mequon", "label": "Highland & Port", "lat": 43.2365, "lon": -87.9598 },
+    { "id": "moo-mercy", "label": "Moo Mercy Hospital", "lat": 43.25668, "lon": -87.92613 }
+  ],
+  "landmarks": [
+    { "label": "Lake Michigan", "kind": "water" },
+    { "label": "Milwaukee River", "kind": "water" },
+    { "label": "I-43", "kind": "road" },
+    { "label": "Port Washington Road", "kind": "road" },
+    { "label": "Mequon Road", "kind": "road" },
+    { "label": "Cedarburg Road", "kind": "road" },
+    { "label": "Donges Bay Road", "kind": "road" },
+    { "label": "Highland Road", "kind": "road" },
+    { "label": "Grafton", "kind": "region" },
+    { "label": "Germantown", "kind": "region" }
+  ]
+}

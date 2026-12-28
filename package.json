@@ -1,0 +1,30 @@
+{
+  "name": "deerdash2",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Deerdash2 — low-poly 3D always-online persistent city deer shooter (Mequon Madness)",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build && tsc -p tsconfig.server.json",
+    "start": "node dist/server/index.js",
+    "test": "vitest run",
+    "generate-map": "tsx src/tools/generate-map.ts"
+  },
+  "dependencies": {
+    "three": "^0.172.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/three": "^0.172.0",
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.6",
+    "vitest": "^2.1.8"
+  }
+}
