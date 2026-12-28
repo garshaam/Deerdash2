@@ -1,6 +1,6 @@
 # Deerdash2
 
-Low-poly 3D always-online persistent city deer shooter. Milestone 1 ships the reusable geo-to-map pipeline, **Mequon Madness**, combat, deer, guest accounts, and multiplayer.
+Low-poly 3D always-online persistent city deer shooter. Milestone 1 ships the reusable geo-to-map pipeline, **Mequon Madness**, combat, deer, guest accounts, and multiplayer. Milestone 2 adds real DEM terrain, full OSM building exteriors, landcover, textures, and ambient critters.
 
 This repo follows the deerdash hosting format.
 
@@ -63,7 +63,15 @@ Or convert a local OSM JSON cache (`roads.json`, `buildings.json`, `water.json`,
 npm run generate-map -- --config maps/configs/mequon-madness.json --out maps/mequon-madness --osm-dir path\to\osm-cache
 ```
 
-City configs set the bounding box, `scale` (`1.5` means 1 real meter = 1.5 world units), fake landmark/business names, enterable rules, spawn points, and hotspot rules. Real business names are never written to minimap labels. Default spawn is **Cowy Mooey**.
+City configs set the bounding box, `scale` (`1.5` means 1 real meter = 1.5 world units horizontally and vertically), fake landmark/business names, enterable rules, spawn points, and hotspot rules. Real business names are never written to minimap labels. Default spawn is **Cowy Mooey**.
+
+Bake real elevation, landcover, Lake Michigan fill, and heightgrids onto the committed map:
+
+```powershell
+npm run bake-terrain
+```
+
+Every OSM building footprint is a solid exterior. Only curated POIs such as Cowy Mooey stay enterable.
 
 ## Google sign-in (optional)
 
@@ -106,4 +114,4 @@ npm test
 - Clean `SIGTERM` / `SIGINT` shutdown flushes SQLite and closes sockets
 - Stay under the host memory limits by streaming nearby map chunks and disposing unloaded Three.js resources
 
-Milestone 2 (vehicles / red bus / fuel) and Milestone 3 (base building / turrets / conveyors / crafting) are intentionally not in this build; shared map, inventory, and server tick hooks are in place for those systems.
+Later milestones for vehicles, base building, and character animation are intentionally not in this build; shared map, inventory, and server tick hooks are in place for those systems.

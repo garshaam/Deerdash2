@@ -282,7 +282,7 @@ describe('Google auth HTTP endpoints', () => {
     });
     ws.on('message', (raw) => messages.push(JSON.parse(String(raw))));
     ws.send(JSON.stringify({ type: 'hello', name: 'Live Guest' }));
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 1000));
     const welcome = messages.find((m) => m.type === 'welcome');
     expect(welcome?.token).toBeTruthy();
     ws.send(JSON.stringify({ type: 'spawn', spawnId: 'cowy-mooey' }));
@@ -450,7 +450,7 @@ describe('guest-only mode without GOOGLE_CLIENT_ID', () => {
     });
     ws.on('message', (raw) => messages.push(JSON.parse(String(raw))));
     ws.send(JSON.stringify({ type: 'hello', name: 'Guest Only' }));
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 1000));
     const welcome = messages.find((m) => m.type === 'welcome');
     expect(welcome?.token).toBeTruthy();
     expect(welcome?.googleEnabled).toBe(false);

@@ -31,6 +31,7 @@ export type OsmBundle = {
   water: OsmDoc;
   pois: OsmDoc;
   lake?: OsmDoc;
+  landcover?: OsmDoc;
 };
 
 function bboxClause(b: BBox): string {
@@ -46,6 +47,7 @@ export function overpassQueries(config: CityConfig): Record<keyof OsmBundle, str
     water: `[out:json][timeout:180];(way["natural"="water"](${bb});way["waterway"~"^(river|stream)$"](${bb});way["natural"="coastline"](${bb}););out tags geom;`,
     pois: `[out:json][timeout:180];(node["name"]["shop"](${bb});node["name"]["amenity"](${bb});way["name"]["shop"](${bb});way["name"]["amenity"](${bb}););out tags center;`,
     lake: `[out:json][timeout:180];(relation["name"="Lake Michigan"](${lakeBb});way["natural"="coastline"](${bb}););out geom;`,
+    landcover: `[out:json][timeout:180];(way["landuse"~"^(grass|meadow|forest|recreation_ground|village_green|cemetery|farmland)$"](${bb});way["leisure"~"^(park|pitch|golf_course|garden|nature_reserve|playground)$"](${bb});way["natural"~"^(wood|scrub|grassland|beach|sand|heath)$"](${bb});way["amenity"="parking"](${bb});relation["landuse"~"^(forest|grass|meadow)$"](${bb});relation["leisure"="park"](${bb});relation["natural"="wood"](${bb}););out tags geom;`,
   };
 }
 
@@ -62,6 +64,21 @@ async function postOverpass(endpoint: string, query: string): Promise<OsmDoc> {
   const text = await res.text();
   if (text.trim().startsWith('<')) throw new Error(`Overpass ${endpoint} returned XML/HTML error`);
   return JSON.parse(text) as OsmDoc;
+}
+
+export async function fetchOverpassDoc(config: CityConfig, query: string): Promise<OsmDoc> {
+  const endpoints = config.overpassEndpoints?.length
+    ? config.overpassEndpoints
+    : ['https://overpass.openstreetmap.fr/api/interpreter'];
+  let lastErr: unknown;
+  for (const ep of endpoints) {
+    try {
+      return await postOverpass(ep, query);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
 export async function fetchOverpassBundle(config: CityConfig): Promise<OsmBundle> {

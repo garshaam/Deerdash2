@@ -16,6 +16,7 @@ import { GameAudio } from './audio.js';
 import { ChunkStreamer } from './chunks.js';
 import { bigMapPoint, drawBigMap, drawMinimap } from './minimap.js';
 import type { MapChunk } from '../shared/types.js';
+import { CritterField } from './critters.js';
 import { disposeObject, makeDeerMesh, makePlayerMesh } from './models.js';
 import { lerpPose, predictLocal, reconcileLocal, type Pose } from './predict.js';
 import { mountGoogleButton, postGoogleIdToken, prepareGoogleSignIn } from './googleGis.js';
@@ -218,8 +219,8 @@ if (!createdRenderer.ok) {
   });
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x87b7e0);
-  scene.fog = new THREE.Fog(0x87b7e0, 140, 620);
-  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 800);
+  scene.fog = new THREE.Fog(0x87b7e0, 180, 780);
+  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 980);
   scene.add(new THREE.HemisphereLight(0xfff2cc, 0x4d6a3a, 1.05));
   const sun = new THREE.DirectionalLight(0xffffff, 0.85);
   sun.position.set(40, 80, 20);
@@ -228,6 +229,7 @@ if (!createdRenderer.ok) {
   const playerMeshes = new Map<string, THREE.Group>();
   const deerMeshes = new Map<string, THREE.Group>();
   const dropMeshes = new Map<string, THREE.Mesh>();
+  const critters = new CritterField(scene);
 
   function $(id: string): HTMLElement {
     return document.getElementById(id)!;
@@ -491,6 +493,7 @@ if (!createdRenderer.ok) {
     const objects: THREE.Object3D[] = [...dropMeshes.values()];
     if (streamer) {
       for (const { group } of streamer.loaded.values()) {
+        if (!group) continue;
         group.traverse((obj) => {
           if ((obj as THREE.Mesh).userData?.chestId) objects.push(obj);
         });
@@ -516,6 +519,7 @@ if (!createdRenderer.ok) {
     const objects: THREE.Object3D[] = [...dropMeshes.values()];
     if (streamer) {
       for (const { group } of streamer.loaded.values()) {
+        if (!group) continue;
         group.traverse((obj) => {
           if ((obj as THREE.Mesh).userData?.chestId) objects.push(obj);
         });
@@ -777,7 +781,9 @@ if (!createdRenderer.ok) {
       seenP.add(p.id);
       let mesh = playerMeshes.get(p.id);
       if (!mesh) {
-        mesh = makePlayerMesh(p.teamId && p.teamId === lastSnap.you.teamId ? 0x3d9a62 : 0x3d6ea8);
+        const self = p.id === lastSnap.you.id;
+        const mate = Boolean(p.teamId && p.teamId === lastSnap.you.teamId);
+        mesh = makePlayerMesh(self ? 0x3d6ea8 : mate ? 0x3d9a62 : 0xb85a3a);
         playerMeshes.set(p.id, mesh);
         scene.add(mesh);
       }
@@ -832,6 +838,7 @@ if (!createdRenderer.ok) {
     if (!lastSnap || !streamer) return;
     const open = new Map((lastSnap.chests || []).map((c) => [c.id, c.open]));
     for (const { group } of streamer.loaded.values()) {
+      if (!group) continue;
       group.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         const id = mesh.userData?.chestId as string | undefined;
@@ -855,7 +862,8 @@ if (!createdRenderer.ok) {
         dropMeshes.set(drop.id, mesh);
         scene.add(mesh);
       }
-      mesh.position.set(drop.x, 0.28 + Math.sin(performance.now() / 220) * 0.06, drop.z);
+      const ground = streamer?.groundHeight(drop.x, drop.z) ?? 0;
+      mesh.position.set(drop.x, ground + 0.28 + Math.sin(performance.now() / 220) * 0.06, drop.z);
       mesh.rotation.y = performance.now() / 700;
     }
     for (const [id, mesh] of dropMeshes) {
@@ -880,7 +888,7 @@ if (!createdRenderer.ok) {
     if (look.lengthSq() < 1e-6) look.set(0, 0, 1);
     if (firstPerson) {
       camera.position.copy(eye);
-      camera.position.y = Math.max(1.2, camera.position.y);
+      camera.position.y = Math.max(py + 1.2, camera.position.y);
       camera.lookAt(eye.clone().add(look));
     } else {
       const indoors = Boolean(you.insideBuildingId);
@@ -894,7 +902,7 @@ if (!createdRenderer.ok) {
       const cx = Number.isFinite(resolved.x) ? resolved.x : px;
       const cy = Number.isFinite(resolved.y) ? resolved.y : py + 1.7;
       const cz = Number.isFinite(resolved.z) ? resolved.z : pz - 0.8;
-      camera.position.set(cx, Math.max(1.2, cy), cz);
+      camera.position.set(cx, Math.max(py + 1.2, cy), cz);
       const target = new THREE.Vector3(px, py + 1.4, pz);
       if (camera.position.distanceToSquared(target) < 0.04) camera.position.z -= 0.7;
       camera.lookAt(target);
@@ -930,6 +938,7 @@ if (!createdRenderer.ok) {
         lastSnap.you.skills,
         streamer?.buildings ?? [],
         dt,
+        (x, z) => streamer?.groundHeight(x, z) ?? 0,
       );
     }
     if (lastSnap && streamer && !chunkBusy && t - lastChunkUpdate > 250) {
@@ -947,6 +956,10 @@ if (!createdRenderer.ok) {
     sendInput();
     syncMeshes();
     syncLoot();
+    if (lastSnap && streamer) {
+      const at = localPose || lastSnap.you;
+      critters.update(at.x, at.z, streamer.loadedChunks(), (x, z) => streamer!.groundHeight(x, z), dt);
+    }
     updateCamera();
     updateHud();
     updateDeerTags();

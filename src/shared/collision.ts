@@ -157,6 +157,25 @@ export function deerSpawnClear(x: number, z: number, radius: number, buildings: 
   return buildings.every((b) => !deerHitsBuilding(x, z, 0, radius, b));
 }
 
+export function deerSpawnClearOfWater(
+  x: number,
+  z: number,
+  waters: { closed: boolean; kind: string; pts: [number, number][] }[],
+): boolean {
+  for (const water of waters) {
+    if (water.closed && water.pts.length >= 3) {
+      if (pointInPolygon(x, z, water.pts)) return false;
+      continue;
+    }
+    const pad = water.kind === 'river' ? 16 : 12;
+    for (let i = 0; i < water.pts.length - 1; i++) {
+      const hit = distToSegment(x, z, water.pts[i][0], water.pts[i][1], water.pts[i + 1][0], water.pts[i + 1][1]);
+      if (hit.dist <= pad) return false;
+    }
+  }
+  return true;
+}
+
 export function isInsideEnterable(x: number, z: number, building: BuildingFeature): boolean {
   return building.enterable && pointInPolygon(x, z, building.pts);
 }

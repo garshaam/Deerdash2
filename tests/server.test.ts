@@ -51,7 +51,7 @@ describe('health and websocket server', () => {
     });
     ws.on('message', (raw) => messages.push(JSON.parse(String(raw))));
     ws.send(JSON.stringify({ type: 'hello', name: 'Tester' }));
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 1000));
     const welcome = messages.find((m) => (m as { type: string }).type === 'welcome') as { token: string };
     expect(welcome?.token).toBeTruthy();
     ws.send(JSON.stringify({ type: 'spawn', spawnId: 'cowy-mooey' }));

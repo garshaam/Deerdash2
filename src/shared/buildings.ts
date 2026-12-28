@@ -55,6 +55,19 @@ export function makeInterior(buildingId: string, pts: [number, number][], scale 
   return { cover, chests };
 }
 
+export function isCuratedEnterable(building: {
+  grocery?: boolean;
+  fakeName?: string;
+  shop?: string;
+  amenity?: string;
+}): boolean {
+  if (building.grocery) return true;
+  if (building.fakeName) return true;
+  if (building.shop) return true;
+  if (building.amenity) return true;
+  return false;
+}
+
 export function decorateEnterable(building: BuildingFeature, scale = MAP_SCALE): BuildingFeature {
   if (!building.enterable) return building;
   const doorway = makeDoorway(building.pts, scale);

@@ -3,13 +3,40 @@ import type { DeerType, Rarity } from '../shared/constants.js';
 import { DEER_DEFS } from '../shared/deerRules.js';
 import { RARITY_COLOR } from '../shared/weapons.js';
 
-export function makePlayerMesh(color = 0x3d6ea8): THREE.Group {
+export function makePlayerMesh(color = 0x3d6ea8, weapon = true): THREE.Group {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.38, 0.8, 3, 6), new THREE.MeshLambertMaterial({ color }));
-  body.position.y = 0.9;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 6), new THREE.MeshLambertMaterial({ color: 0xf0d2b0 }));
-  head.position.y = 1.7;
-  g.add(body, head);
+  const cloth = new THREE.MeshLambertMaterial({ color });
+  const skin = new THREE.MeshLambertMaterial({ color: 0xf0d2b0 });
+  const dark = new THREE.MeshLambertMaterial({ color: 0x2a2f36 });
+  const gear = new THREE.MeshLambertMaterial({ color: 0x4a4034 });
+  const metal = new THREE.MeshLambertMaterial({ color: 0x6d737a });
+
+  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.26), cloth);
+  pelvis.position.y = 0.78;
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.52, 0.3), cloth);
+  torso.position.y = 1.14;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), skin);
+  head.position.y = 1.58;
+  const hair = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.34), dark);
+  hair.position.y = 1.76;
+  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.14), cloth);
+  const armR = armL.clone();
+  armL.position.set(-0.34, 1.12, 0);
+  armR.position.set(0.34, 1.12, 0);
+  const legL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.62, 0.18), dark);
+  const legR = legL.clone();
+  legL.position.set(-0.12, 0.36, 0);
+  legR.position.set(0.12, 0.36, 0);
+  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.38, 0.16), gear);
+  pack.position.set(0, 1.16, -0.24);
+  g.add(pelvis, torso, head, hair, armL, armR, legL, legR, pack);
+  if (weapon) {
+    const gun = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.42), metal);
+    gun.position.set(0.34, 1.02, 0.28);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.16, 0.08), dark);
+    grip.position.set(0.34, 0.92, 0.12);
+    g.add(gun, grip);
+  }
   return g;
 }
 

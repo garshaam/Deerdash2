@@ -12,7 +12,8 @@
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node dist/server/index.js",
     "test": "vitest run",
-    "generate-map": "tsx src/tools/generate-map.ts"
+    "generate-map": "tsx src/tools/generate-map.ts",
+    "bake-terrain": "tsx src/tools/bake-terrain.ts"
   },
   "dependencies": {
     "three": "^0.172.0",

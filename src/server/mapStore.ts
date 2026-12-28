@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { nearbyChunks } from '../shared/chunkStream.js';
-import { chunkKey } from '../shared/geo.js';
-import type { BuildingFeature, MapChunk, MapManifest } from '../shared/types.js';
+import { sampleChunkHeight } from '../shared/elevation.js';
+import { chunkCoord, chunkKey } from '../shared/geo.js';
+import { pointInWater } from '../shared/water.js';
+import type { BuildingFeature, MapChunk, MapManifest, WaterFeature } from '../shared/types.js';
 import { mapsDir } from './paths.js';
 
 export class MapStore {
@@ -10,6 +12,7 @@ export class MapStore {
   private dir: string;
   private cache = new Map<string, MapChunk>();
   private available = new Set<string>();
+  private waterCache: WaterFeature[] | null = null;
 
   constructor(mapId = 'mequon-madness') {
     this.dir = path.join(mapsDir(), mapId);
@@ -66,5 +69,46 @@ export class MapStore {
 
   defaultSpawn() {
     return this.manifest.spawns.find((s) => s.id === this.manifest.defaultSpawnId) || this.manifest.spawns[0];
+  }
+
+  groundHeight(x: number, z: number): number {
+    const { cx, cz } = chunkCoord(x, z, this.manifest.chunkSize);
+    const chunk = this.getChunk(cx, cz);
+    if (!chunk?.heightgrid) return 0;
+    return sampleChunkHeight(chunk.heightgrid, x - cx * this.manifest.chunkSize, z - cz * this.manifest.chunkSize, this.manifest.chunkSize);
+  }
+
+  allWater(): WaterFeature[] {
+    if (this.waterCache) return this.waterCache;
+    const seen = new Set<string>();
+    const out: WaterFeature[] = [];
+    for (const c of this.allChunks()) {
+      for (const w of c.water) {
+        const key = `${w.id}:${Math.round(w.pts[0]?.[0] || 0)}:${Math.round(w.pts[0]?.[1] || 0)}:${w.pts.length}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(w);
+      }
+    }
+    this.waterCache = out;
+    return out;
+  }
+
+  watersAround(x: number, z: number, radius = 2): WaterFeature[] {
+    const seen = new Set<string>();
+    const out: WaterFeature[] = [];
+    for (const c of this.chunksAround(x, z, radius)) {
+      for (const w of c.water) {
+        const key = `${w.id}:${w.pts[0]?.[0]}:${w.pts[0]?.[1]}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(w);
+      }
+    }
+    return out;
+  }
+
+  inWater(x: number, z: number): boolean {
+    return pointInWater(x, z, this.watersAround(x, z, 1));
   }
 }
