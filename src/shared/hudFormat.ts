@@ -33,6 +33,10 @@ export function toggleCollapsed(collapsed: boolean): boolean {
   return !collapsed;
 }
 
+export function interactPrompt(name: string): string {
+  return `Click to interact — ${name}`;
+}
+
 export function ammoLabel(weapon: WeaponId, mag: number, ammo: number): string {
   const def = WEAPONS[weapon];
   const reserve = def.infiniteAmmo ? '∞' : String(Math.max(0, ammo));

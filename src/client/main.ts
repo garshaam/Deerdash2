@@ -7,10 +7,10 @@ function wsUrl(): string {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${location.host}`;
 }
-import type { MapManifest, Skills } from '../shared/types.js';
+import type { HotbarSlot, MapManifest, Skills } from '../shared/types.js';
 import { SKILL_IDS, type SkillId } from '../shared/constants.js';
 import { averageDeerPower, canShowDeerHoverName, deerSightRange, rarityNameColor } from '../shared/deerRules.js';
-import { ammoLabel, chatLineOpacity, clickPrefersInteract, escapeHtml, levelLabel, MAX_STAMINA, panelHotkeyLabel, sessionMoveHintVisible, sessionReloadHintVisible, shouldRefreshSpawnScreen, skillChevrons, skillLabel, stepStamina, teamPanelHoldRender, toggleCollapsed } from '../shared/hudFormat.js';
+import { ammoLabel, chatLineOpacity, clickPrefersInteract, escapeHtml, interactPrompt, levelLabel, MAX_STAMINA, panelHotkeyLabel, sessionMoveHintVisible, sessionReloadHintVisible, shouldRefreshSpawnScreen, skillChevrons, skillLabel, stepStamina, teamPanelHoldRender, toggleCollapsed } from '../shared/hudFormat.js';
 import { WEAPONS } from '../shared/weapons.js';
 import { GameAudio } from './audio.js';
 import { ChunkStreamer } from './chunks.js';
@@ -55,7 +55,6 @@ app.innerHTML = `
         <canvas id="spawnMap" width="1100" height="720"></canvas>
         <div id="spawnMarkers"></div>
       </div>
-      <button id="spawnRespec" class="secondary hidden">Respec skills</button>
     </div>
   </div>
   <div id="game" class="hidden">
@@ -88,11 +87,12 @@ app.innerHTML = `
       <div class="session-hint hidden" id="moveHint"><span>W</span><span>A</span><span>S</span><span>D</span><span>Space</span></div>
       <div class="session-hint hidden" id="reloadHint"><span>R</span> Reload</div>
       <div id="deerTags"></div>
+      <div id="interactTip" class="interact-tip hidden"></div>
     </div>
   </div>
   <div class="modal hidden" id="bigmap">
     <div class="map-card">
-      <div class="map-head"><strong>Mequon Madness</strong><button id="bigmapClose" class="secondary">Close</button></div>
+      <div class="map-head"><strong>Mequon Madness</strong><span class="map-hint">[M] / Esc</span></div>
       <canvas id="bigmapCanvas" width="960" height="640"></canvas>
     </div>
   </div>
@@ -390,6 +390,7 @@ if (!createdRenderer.ok) {
       chunks,
       heat: lastSnap?.heat || [],
       chunkSize: man.chunkSize,
+      worldSize: man.worldSize,
     });
     const markers = $('spawnMarkers');
     markers.innerHTML = '';
@@ -397,7 +398,7 @@ if (!createdRenderer.ok) {
     const mapCssW = canvas.clientWidth || 1;
     const mapCssH = canvas.clientHeight || 1;
     for (const s of spawnChoices.length ? spawnChoices : man.spawns) {
-      const pt = bigMapPoint(canvas, chunks, s.x, s.z, man.chunkSize);
+      const pt = bigMapPoint(canvas, chunks, s.x, s.z, man.chunkSize, man.worldSize);
       const power = averageDeerPower(s.x, s.z, origin, man.worldSize);
       const btn = document.createElement('button');
       btn.className = 'spawn-marker';
@@ -411,7 +412,7 @@ if (!createdRenderer.ok) {
       markers.appendChild(btn);
     }
     for (const t of spawnMates) {
-      const pt = bigMapPoint(canvas, chunks, t.x, t.z, man.chunkSize);
+      const pt = bigMapPoint(canvas, chunks, t.x, t.z, man.chunkSize, man.worldSize);
       const btn = document.createElement('button');
       btn.className = 'spawn-marker mate';
       btn.style.left = `${(pt.x / mapCssW) * 100}%`;
@@ -423,8 +424,6 @@ if (!createdRenderer.ok) {
       };
       markers.appendChild(btn);
     }
-    const spent = lastSnap ? Object.values(lastSnap.you.skills).some((n) => n > 0) : false;
-    $('spawnRespec').classList.toggle('hidden', !(lastSnap && !lastSnap.you.alive && spent));
   }
 
   async function enterGame() {
@@ -439,7 +438,7 @@ if (!createdRenderer.ok) {
       $('moveHint').classList.remove('hidden');
     }
     firstSpawnDone = true;
-    renderer.domElement.requestPointerLock?.();
+    syncPointerLock();
   }
 
   function showEvent(text: string): void {
@@ -510,6 +509,55 @@ if (!createdRenderer.ok) {
       }
     }
     return false;
+  }
+
+  function aimedInteractTarget(): { name: string } | null {
+    if (!lastSnap || !localPose) return null;
+    const objects: THREE.Object3D[] = [...dropMeshes.values()];
+    if (streamer) {
+      for (const { group } of streamer.loaded.values()) {
+        group.traverse((obj) => {
+          if ((obj as THREE.Mesh).userData?.chestId) objects.push(obj);
+        });
+      }
+    }
+    const hit = aimedObjects(objects)[0];
+    if (hit) {
+      const chestId = (hit.object as THREE.Mesh).userData?.chestId as string | undefined;
+      if (chestId) {
+        const chest = lastSnap.chests.find((c) => c.id === chestId);
+        if (chest && !chest.open && Math.hypot(chest.x - localPose.x, chest.z - localPose.z) <= 3.4) {
+          return { name: 'Chest' };
+        }
+      }
+      for (const drop of lastSnap.drops) {
+        if (Math.hypot(drop.x - hit.point.x, drop.z - hit.point.z) < 1.2 && Math.hypot(drop.x - localPose.x, drop.z - localPose.z) <= 2.6) {
+          return { name: drop.label };
+        }
+      }
+    }
+    let nearest: { name: string; dist: number } | null = null;
+    for (const drop of lastSnap.drops) {
+      const d = Math.hypot(drop.x - localPose.x, drop.z - localPose.z);
+      if (d <= 5.5 && (!nearest || d < nearest.dist)) nearest = { name: drop.label, dist: d };
+    }
+    for (const chest of lastSnap.chests) {
+      if (chest.open) continue;
+      const d = Math.hypot(chest.x - localPose.x, chest.z - localPose.z);
+      if (d <= 6.5 && (!nearest || d < nearest.dist)) nearest = { name: 'Chest', dist: d };
+    }
+    return nearest ? { name: nearest.name } : null;
+  }
+
+  function updateInteractTip(): void {
+    const tip = $('interactTip');
+    const target = gameOpen() && !mapOpen ? aimedInteractTarget() : null;
+    if (!target) {
+      tip.classList.add('hidden');
+      return;
+    }
+    tip.textContent = interactPrompt(target.name);
+    tip.classList.remove('hidden');
   }
 
   function aimedDeerId(): string | null {
@@ -599,12 +647,13 @@ if (!createdRenderer.ok) {
     hudKey = nextKey;
     const hotbar = $('hotbar');
     hotbar.innerHTML = you.hotbar
-      .map((w, i) => {
-        if (!w) return `<div class="slot ${''}">${i + 1}<br>—</div>`;
-        const mag = w === you.weapon ? you.mag : WEAPONS[w].magSize;
-        return `<div class="slot ${w === you.weapon ? 'active' : ''}">${i + 1}<br>${WEAPONS[w].name}<div class="ammo">${ammoLabel(w, mag, you.ammo)}</div></div>`;
+      .map((slot, i) => {
+        if (!slot) return `<div class="slot ${''}">${i + 1}<br>—</div>`;
+        const active = i === you.hotbarSlot;
+        return `<div class="slot ${active ? 'active' : ''}">${i + 1}<br>${WEAPONS[slot.weapon].name}<div class="ammo">${ammoLabel(slot.weapon, slot.mag, you.ammo)}</div></div>`;
       })
       .join('');
+    $('skills').classList.toggle('can-upgrade', you.unspent > 0);
     const skills = you.skills as Skills;
     $('skills').classList.toggle('collapsed', skillsCollapsed);
     $('skills').innerHTML = `<button type="button" class="panel-toggle" id="skillsToggle">${panelHotkeyLabel('Skills', 'K')}</button>
@@ -627,9 +676,20 @@ if (!createdRenderer.ok) {
     $('reloadHint').classList.toggle('hidden', !sessionReloadHintVisible({ shotOnce, reloadedOnce }));
   }
 
+  function uiNeedsCursor(): boolean {
+    return mapOpen || settingsOpen || chatOpen || (!skillsCollapsed && gameOpen());
+  }
+
+  function syncPointerLock(): void {
+    if (!gameOpen()) return;
+    if (uiNeedsCursor()) document.exitPointerLock?.();
+    else renderer.domElement.requestPointerLock?.();
+  }
+
   function setSkillsCollapsed(collapsed: boolean): void {
     skillsCollapsed = collapsed;
     $('skills').classList.toggle('collapsed', skillsCollapsed);
+    syncPointerLock();
   }
 
   function setTeamsCollapsed(collapsed: boolean): void {
@@ -890,6 +950,7 @@ if (!createdRenderer.ok) {
     updateCamera();
     updateHud();
     updateDeerTags();
+    updateInteractTip();
     if (lastSnap && streamer && manifest) {
       const chunks = [...streamer.loaded.values()].map((x) => x.chunk);
       const you = localPose ? { ...lastSnap.you, x: localPose.x, z: localPose.z, yaw } : { ...lastSnap.you, yaw };
@@ -908,6 +969,7 @@ if (!createdRenderer.ok) {
           chunks: mapChunks,
           heat: lastSnap.heat,
           chunkSize: manifest.chunkSize,
+          worldSize: manifest.worldSize,
         });
       }
     }
@@ -967,6 +1029,7 @@ if (!createdRenderer.ok) {
     settingsOpen = open;
     $('settings').classList.toggle('hidden', !open);
     if (open) document.exitPointerLock?.();
+    else syncPointerLock();
   }
   function setChatOpen(open: boolean) {
     chatOpen = open;
@@ -976,6 +1039,7 @@ if (!createdRenderer.ok) {
       ($('chatInput') as HTMLInputElement).focus();
     } else {
       ($('chatInput') as HTMLInputElement).blur();
+      syncPointerLock();
     }
   }
   $('settingsBtn').onclick = () => setSettingsOpen(!settingsOpen);
@@ -983,16 +1047,11 @@ if (!createdRenderer.ok) {
   $('volMaster').oninput = applyVolumes;
   $('volMusic').oninput = applyVolumes;
   $('volSfx').oninput = applyVolumes;
-  $('spawnRespec').onclick = () => ws?.send(JSON.stringify({ type: 'respec' }));
   $('creditsBtn').onclick = () => $('credits').classList.remove('hidden');
   $('creditsClose').onclick = () => $('credits').classList.add('hidden');
   $('upgradeBtn').onclick = () => {
     if (googleEnabled && googleClientId) return;
     explainGoogleUnavailable();
-  };
-  $('bigmapClose').onclick = () => {
-    mapOpen = false;
-    $('bigmap').classList.add('hidden');
   };
   $('chatInput').addEventListener('keydown', (e) => {
     e.stopPropagation();
@@ -1019,6 +1078,7 @@ if (!createdRenderer.ok) {
       if (mapOpen) {
         mapOpen = false;
         $('bigmap').classList.add('hidden');
+        syncPointerLock();
         return;
       }
       if (!$('credits').classList.contains('hidden')) return;
@@ -1038,6 +1098,7 @@ if (!createdRenderer.ok) {
       mapOpen = !mapOpen;
       $('bigmap').classList.toggle('hidden', !mapOpen);
       if (mapOpen) void loadFullMap();
+      syncPointerLock();
     }
     if (e.key.toLowerCase() === 'k' && gameOpen()) setSkillsCollapsed(toggleCollapsed(skillsCollapsed));
     if (e.key.toLowerCase() === 't' && gameOpen()) setTeamsCollapsed(toggleCollapsed(teamsCollapsed));
@@ -1045,10 +1106,10 @@ if (!createdRenderer.ok) {
   });
   window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
   window.addEventListener('mousedown', (e) => {
-    if (!gameOpen() || settingsOpen || chatOpen) return;
+    if (!gameOpen() || settingsOpen || chatOpen || mapOpen) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, input, a, .panel, .modal')) return;
-    if (!document.pointerLockElement) renderer.domElement.requestPointerLock?.();
+    if (!document.pointerLockElement && skillsCollapsed) renderer.domElement.requestPointerLock?.();
     if (clickPrefersInteract(aimedInteractable())) {
       firing = false;
       ws?.send(JSON.stringify({ type: 'interact' }));

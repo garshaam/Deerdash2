@@ -44,6 +44,10 @@ function remapPts(pts) {
   });
 }
 
+function clipPts(pts) {
+  return pts.filter(([x, z]) => inside(x, z, 12));
+}
+
 const size = (() => {
   const nw = project(newBBox.north, newBBox.west, newBBox);
   const se = project(newBBox.south, newBBox.east, newBBox);
@@ -78,20 +82,20 @@ let hotspotCount = 0;
 for (const entry of oldManifest.chunks) {
   const chunk = JSON.parse(fs.readFileSync(path.join(root, entry.file), 'utf8'));
   for (const road of chunk.roads || []) {
-    const pts = remapPts(road.pts);
-    if (!featureInside(pts)) continue;
+    const pts = clipPts(remapPts(road.pts));
+    if (pts.length < 2) continue;
     const c = chunkOf(pts[0][0], pts[0][1]);
     ensure(c.cx, c.cz).roads.push({ ...road, pts });
   }
   for (const water of chunk.water || []) {
-    const pts = remapPts(water.pts);
-    if (!featureInside(pts)) continue;
+    const pts = clipPts(remapPts(water.pts));
+    if (pts.length < 2) continue;
     const c = chunkOf(pts[0][0], pts[0][1]);
     ensure(c.cx, c.cz).water.push({ ...water, pts });
   }
   for (const b of chunk.buildings || []) {
-    const pts = remapPts(b.pts);
-    if (!featureInside(pts)) continue;
+    const pts = clipPts(remapPts(b.pts));
+    if (pts.length < 3) continue;
     const next = { ...b, pts };
     if (b.doorway) {
       const d = remapPoint(b.doorway.x, b.doorway.z);
@@ -140,8 +144,15 @@ const spawns = config.spawns.map((s) => {
   return { id: s.id, label: s.label, x: round(p.x), z: round(p.z) };
 });
 
+const maxCx = Math.ceil(size.width / config.chunkSize);
+const maxCz = Math.ceil(size.depth / config.chunkSize);
 const chunkList = [...chunks.values()].filter(
-  (c) => c.roads.length || c.water.length || c.buildings.length || c.deerAnchors.length,
+  (c) =>
+    c.cx >= -1 &&
+    c.cz >= -1 &&
+    c.cx <= maxCx &&
+    c.cz <= maxCz &&
+    (c.roads.length || c.water.length || c.buildings.length || c.deerAnchors.length),
 );
 chunkList.sort((a, b) => a.cz - b.cz || a.cx - b.cx);
 

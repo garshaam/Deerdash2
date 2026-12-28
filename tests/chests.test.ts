@@ -53,7 +53,7 @@ describe('chest loot drops', () => {
     expect(picked?.type).toBe('snapshot');
     if (picked?.type !== 'snapshot') return;
     expect(picked.drops.some((d) => d.id === drop.id)).toBe(false);
-    const gained = player.hp > 40 || player.hotbar.some((w, i) => w !== hotbarBefore[i]);
+    const gained = player.hp > 40 || player.hotbar.some((slot, i) => slot?.weapon !== hotbarBefore[i]?.weapon);
     expect(gained).toBe(true);
 
     chest!.readyAt = world.now - 1;

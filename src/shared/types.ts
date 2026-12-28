@@ -119,6 +119,13 @@ export type InventoryItem =
   | { kind: 'weapon'; weapon: WeaponId; rarity: Rarity; ammo: number }
   | { kind: 'heal'; heal: 'bandage' | 'medkit'; count: number };
 
+export type HotbarSlot = {
+  weapon: WeaponId;
+  rarity: Rarity;
+  mag: number;
+  reloadingUntil: number;
+};
+
 export type Skills = Record<SkillId, number>;
 
 export type PublicPlayer = {

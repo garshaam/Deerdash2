@@ -245,14 +245,24 @@ export function drawMinimap(canvas: HTMLCanvasElement, opts: MapView & { chunkSi
   ctx.fillText('[M]', w - 31, h - 10);
 }
 
+function mapDrawBounds(
+  chunks: MapChunk[],
+  chunkSize: number,
+  worldSize?: { width: number; depth: number },
+): { minX: number; minZ: number; maxX: number; maxZ: number } {
+  if (worldSize) return { minX: 0, minZ: 0, maxX: worldSize.width, maxZ: worldSize.depth };
+  return chunkWorldBounds(chunks, chunkSize);
+}
+
 export function bigMapPoint(
   canvas: HTMLCanvasElement,
   chunks: MapChunk[],
   x: number,
   z: number,
   chunkSize = 1024,
+  worldSize?: { width: number; depth: number },
 ): { x: number; y: number } {
-  const bounds = chunkWorldBounds(chunks, chunkSize);
+  const bounds = mapDrawBounds(chunks, chunkSize, worldSize);
   const { w, h } = mapCanvasCssSize(canvas);
   const worldW = bounds.maxX - bounds.minX;
   const worldH = bounds.maxZ - bounds.minZ;
@@ -264,13 +274,13 @@ export function bigMapPoint(
   return { x: ox + (x - bounds.minX) * scale, y: oy + (bounds.maxZ - z) * scale };
 }
 
-export function drawBigMap(canvas: HTMLCanvasElement, opts: MapView & { chunkSize?: number }): void {
+export function drawBigMap(canvas: HTMLCanvasElement, opts: MapView & { chunkSize?: number; worldSize?: { width: number; depth: number } }): void {
   const surface = beginMapDraw(canvas);
   if (!surface) return;
   const { ctx, w, h } = surface;
   const chunkSize = opts.chunkSize ?? 1024;
-  const bounds = chunkWorldBounds(opts.chunks, chunkSize);
-  ctx.fillStyle = '#24382c';
+  const bounds = mapDrawBounds(opts.chunks, chunkSize, opts.worldSize);
+  ctx.fillStyle = '#0b0d0c';
   ctx.fillRect(0, 0, w, h);
   const worldW = bounds.maxX - bounds.minX;
   const worldH = bounds.maxZ - bounds.minZ;
@@ -292,5 +302,11 @@ export function drawBigMap(canvas: HTMLCanvasElement, opts: MapView & { chunkSiz
   drawLabels(ctx, opts.chunks, tx, tz, 54);
   drawActors(ctx, opts, tx, tz);
   drawSelfArrow(ctx, tx(opts.you.x), tz(opts.you.z), opts.you.yaw);
+  ctx.restore();
+  ctx.save();
+  ctx.setLineDash([12, 8]);
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(ox + 2, oy + 2, drawW - 4, drawH - 4);
   ctx.restore();
 }

@@ -1,5 +1,5 @@
 import type { SkillId, WeaponId } from './constants.js';
-import type { HeatCell, PublicDeer, PublicPlayer, PublicProjectile, Skills } from './types.js';
+import type { HeatCell, HotbarSlot, PublicDeer, PublicPlayer, PublicProjectile, Skills } from './types.js';
 
 export type ClientMessage =
   | { type: 'hello'; token?: string; name?: string }
@@ -39,7 +39,8 @@ export type ServerMessage =
         skills: Skills;
         ammo: number;
         mag: number;
-        hotbar: (WeaponId | null)[];
+        hotbar: (HotbarSlot | null)[];
+        hotbarSlot: number;
         lastHitBy: string | null;
         insideBuildingId: string | null;
         stamina: number;

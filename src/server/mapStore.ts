@@ -21,6 +21,15 @@ export class MapStore {
     return this.available.has(chunkKey(cx, cz));
   }
 
+  allChunks(): MapChunk[] {
+    const out: MapChunk[] = [];
+    for (const entry of this.manifest.chunks) {
+      const chunk = this.getChunk(entry.cx, entry.cz);
+      if (chunk) out.push(chunk);
+    }
+    return out;
+  }
+
   getChunk(cx: number, cz: number): MapChunk | null {
     const key = chunkKey(cx, cz);
     if (!this.available.has(key)) return null;

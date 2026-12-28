@@ -50,7 +50,7 @@ import {
   xpFromDeer,
 } from '../shared/progression.js';
 import type { ChatLine, GameEvent, ServerMessage } from '../shared/protocol.js';
-import type { HeatCell, PublicDeer, PublicPlayer, Skills } from '../shared/types.js';
+import type { HeatCell, HotbarSlot, PublicDeer, PublicPlayer, Skills } from '../shared/types.js';
 import { WEAPONS } from '../shared/weapons.js';
 import { findById, saveAccount, unspentPoints, type Account } from './accounts.js';
 import { MapStore } from './mapStore.js';
@@ -88,7 +88,8 @@ type LivePlayer = {
   rarity: 'common' | 'magic' | 'rare' | 'unique';
   mag: number;
   ammo: number;
-  hotbar: (WeaponId | null)[];
+  hotbar: (HotbarSlot | null)[];
+  hotbarSlot: number;
   lastFire: number;
   reloadingUntil: number;
   lastHitBy: string | null;
@@ -159,6 +160,11 @@ type GroundDrop = {
 type Team = { id: string; name: string; members: Set<string>; pending: Map<string, string> };
 
 const MAX_DEER = 780;
+const MAP_PACK_SIZE = 3;
+
+function makeHotbarSlot(weapon: WeaponId, mag = WEAPONS[weapon].magSize, rarity: HotbarSlot['rarity'] = 'common'): HotbarSlot {
+  return { weapon, rarity, mag, reloadingUntil: 0 };
+}
 const PACK_AGGRO_RADIUS = 32;
 
 const emptyInput = (): InputState => ({
@@ -189,10 +195,7 @@ export class World {
     this.map = map;
     this.seedDeer();
     this.seedChests();
-    const spawn = this.map.defaultSpawn();
-    for (const c of this.map.chunksAround(spawn.x, spawn.z, 4)) {
-      this.seededChunks.add(`${c.cx}_${c.cz}`);
-    }
+    for (const c of this.map.allChunks()) this.seededChunks.add(`${c.cx}_${c.cz}`);
   }
 
   playerCount(): number {
@@ -226,7 +229,8 @@ export class World {
       rarity: 'common',
       mag: WEAPONS.basic_pistol.magSize,
       ammo: 999,
-      hotbar: ['basic_pistol', null, null, null, null],
+      hotbar: [makeHotbarSlot('basic_pistol'), null, null, null, null],
+      hotbarSlot: 0,
       lastFire: 0,
       reloadingUntil: 0,
       lastHitBy: null,
@@ -310,20 +314,39 @@ export class World {
     p.alive = true;
     p.needsSpawn = false;
     p.weapon = 'basic_pistol';
-    p.hotbar[0] = 'basic_pistol';
+    p.rarity = 'common';
+    p.hotbarSlot = 0;
+    p.hotbar[0] = makeHotbarSlot('basic_pistol');
     p.mag = WEAPONS.basic_pistol.magSize;
+    p.reloadingUntil = 0;
     p.stamina = MAX_STAMINA;
     p.slowUntil = 0;
+  }
+
+  private syncActiveSlot(p: LivePlayer): void {
+    const slot = p.hotbar[p.hotbarSlot];
+    if (!slot) return;
+    slot.mag = p.mag;
+    slot.reloadingUntil = p.reloadingUntil;
+    slot.rarity = p.rarity;
   }
 
   setHotbar(id: string, slot: number): void {
     const p = this.players.get(id);
     if (!p || slot < 0 || slot > 4) return;
-    const w = p.hotbar[slot];
-    if (w) {
-      p.weapon = w;
-      p.mag = Math.min(p.mag, WEAPONS[w].magSize);
-    }
+    const next = p.hotbar[slot];
+    if (!next) return;
+    this.syncActiveSlot(p);
+    p.hotbarSlot = slot;
+    p.weapon = next.weapon;
+    p.rarity = next.rarity;
+    p.mag = next.mag;
+    p.reloadingUntil = next.reloadingUntil;
+  }
+
+  hurtPlayerForTest(id: string, amount: number): void {
+    const p = this.players.get(id);
+    if (p) this.hurtPlayer(p, amount, id);
   }
 
   interact(id: string): void {
@@ -457,11 +480,12 @@ export class World {
     for (const p of this.players.values()) {
       for (const c of this.map.chunksAround(p.x, p.z, 3)) {
         const key = `${c.cx}_${c.cz}`;
-        if (this.seededChunks.has(key)) continue;
-        this.seededChunks.add(key);
-        for (const a of c.deerAnchors) {
-          if (this.deer.size >= MAX_DEER) break;
-          this.spawnPack(a.x, a.z, a.hotspot, a.minLevel);
+        if (!this.seededChunks.has(key)) {
+          this.seededChunks.add(key);
+          for (const a of c.deerAnchors) {
+            if (this.deer.size >= MAX_DEER) break;
+            this.spawnPack(a.x, a.z, a.hotspot, a.minLevel);
+          }
         }
         for (const ch of c.chests) {
           if (!this.chests.has(ch.id)) this.chests.set(ch.id, { ...ch, readyAt: 0 });
@@ -473,6 +497,7 @@ export class World {
   snapshotFor(id: string): ServerMessage | null {
     const you = this.players.get(id);
     if (!you) return null;
+    this.syncActiveSlot(you);
     const { cx, cz } = chunkCoord(you.x, you.z, this.map.manifest.chunkSize);
     const players: PublicPlayer[] = [];
     for (const p of this.players.values()) {
@@ -522,7 +547,8 @@ export class World {
         skills: you.skills,
         ammo: you.ammo,
         mag: you.mag,
-        hotbar: you.hotbar,
+        hotbar: you.hotbar.map((slot) => (slot ? { ...slot } : null)),
+        hotbarSlot: you.hotbarSlot,
         lastHitBy: you.lastHitBy,
         insideBuildingId: inside?.id ?? null,
         stamina: you.stamina,
@@ -617,19 +643,13 @@ export class World {
     p.y = Math.max(0, p.y + p.vy * TICK_DT);
     if (p.y === 0) p.vy = 0;
 
+    this.finishDueReloads(p);
     const def = WEAPONS[p.weapon];
     if (input.reload && this.now >= p.reloadingUntil) {
       p.reloadingUntil = this.now + def.reloadMs * reloadMul(p.skills);
     }
     if (this.now >= p.reloadingUntil && p.reloadingUntil > 0 && p.mag < def.magSize) {
-      if (def.infiniteAmmo) p.mag = def.magSize;
-      else {
-        const need = def.magSize - p.mag;
-        const take = Math.min(need, p.ammo);
-        p.mag += take;
-        p.ammo -= take;
-      }
-      p.reloadingUntil = 0;
+      this.completeReload(p);
     }
     if (input.fire && this.now - p.lastFire >= def.fireMs && this.now >= p.reloadingUntil) {
       if (p.mag <= 0) {
@@ -640,6 +660,43 @@ export class World {
         this.firePlayer(p);
       }
     }
+    this.syncActiveSlot(p);
+  }
+
+  private finishDueReloads(p: LivePlayer): void {
+    for (let i = 0; i < p.hotbar.length; i++) {
+      const slot = p.hotbar[i];
+      if (!slot || slot.reloadingUntil <= 0 || this.now < slot.reloadingUntil) continue;
+      if (i === p.hotbarSlot) {
+        p.reloadingUntil = slot.reloadingUntil;
+        p.mag = slot.mag;
+        this.completeReload(p);
+      } else {
+        const def = WEAPONS[slot.weapon];
+        if (slot.mag < def.magSize) {
+          if (def.infiniteAmmo) slot.mag = def.magSize;
+          else {
+            const need = def.magSize - slot.mag;
+            const take = Math.min(need, p.ammo);
+            slot.mag += take;
+            p.ammo -= take;
+          }
+        }
+        slot.reloadingUntil = 0;
+      }
+    }
+  }
+
+  private completeReload(p: LivePlayer): void {
+    const def = WEAPONS[p.weapon];
+    if (def.infiniteAmmo) p.mag = def.magSize;
+    else {
+      const need = def.magSize - p.mag;
+      const take = Math.min(need, p.ammo);
+      p.mag += take;
+      p.ammo -= take;
+    }
+    p.reloadingUntil = 0;
   }
 
   private firePlayer(p: LivePlayer): void {
@@ -906,6 +963,9 @@ export class World {
     p.needsSpawn = true;
     const pen = applyDeathPenalty(p.xp);
     p.xp = pen.xp;
+    const refund = respecSkills(levelFromXp(p.xp));
+    p.skills = refund.skills;
+    p.maxHp = maxHpFromSkills(p.skills);
     p.events.push({ kind: 'death' });
     this.persist(p);
   }
@@ -1021,20 +1081,40 @@ export class World {
     const w = drop.weapon || 'heavy_pistol';
     const slot = p.hotbar.findIndex((h, i) => i > 0 && !h);
     const idx = slot === -1 ? 1 + Math.floor(Math.random() * 4) : slot;
-    p.hotbar[idx] = w;
+    if (idx === p.hotbarSlot) this.syncActiveSlot(p);
+    p.hotbar[idx] = makeHotbarSlot(w);
+    if (idx === p.hotbarSlot) {
+      p.weapon = w;
+      p.rarity = 'common';
+      p.mag = WEAPONS[w].magSize;
+      p.reloadingUntil = 0;
+    }
     p.ammo += 18;
     p.events.push({ kind: 'loot', text: drop.label });
   }
 
   private seedDeer(): void {
-    const spawn = this.map.defaultSpawn();
-    const chunks = this.map.chunksAround(spawn.x, spawn.z, 4);
+    const chunks = this.map.allChunks();
+    for (const c of chunks) {
+      if (this.deer.size >= MAX_DEER) return;
+      const anchor = c.deerAnchors.find((a) => a.hotspot) || c.deerAnchors[0];
+      if (!anchor) continue;
+      this.spawnPack(anchor.x, anchor.z, anchor.hotspot, anchor.minLevel, MAP_PACK_SIZE);
+    }
     for (const c of chunks) {
       for (const a of c.deerAnchors) {
         if (this.deer.size >= MAX_DEER) return;
-        this.spawnPack(a.x, a.z, a.hotspot, a.minLevel);
+        if (this.deerNear(a.x, a.z, 18)) continue;
+        this.spawnPack(a.x, a.z, a.hotspot, a.minLevel, MAP_PACK_SIZE);
       }
     }
+  }
+
+  private deerNear(x: number, z: number, radius: number): boolean {
+    for (const d of this.deer.values()) {
+      if (Math.hypot(d.x - x, d.z - z) < radius) return true;
+    }
+    return false;
   }
 
   private seedChests(): void {
@@ -1044,8 +1124,8 @@ export class World {
     }
   }
 
-  private spawnPack(x: number, z: number, hotspot: boolean, minLevel: number): void {
-    const count = packSize(Math.random);
+  private spawnPack(x: number, z: number, hotspot: boolean, minLevel: number, maxCount = packSize(Math.random)): void {
+    const count = Math.max(1, Math.min(maxCount, packSize(Math.random)));
     const origin = this.map.manifest.spawns[0] || this.map.defaultSpawn();
     const power = averageDeerPower(x, z, origin, this.map.manifest.worldSize);
     const types = packTypes(Math.random, hotspot, power);
