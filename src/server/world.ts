@@ -15,7 +15,7 @@ import {
 } from '../shared/constants.js';
 import { canDamagePlayer } from '../shared/combat.js';
 import { computeHitDamage } from '../shared/combat.js';
-import { circleHitsBuildingWalls, deerHitsBuilding, deerSpawnClear, isInsideEnterable, pointInPolygon, resolveMovement } from '../shared/collision.js';
+import { circleHitsBuildingWalls, deerHitsBuilding, deerSpawnClear, deerSpawnClearOfWater, isInsideEnterable, pointInPolygon, resolveMovement } from '../shared/collision.js';
 import {
   ALL_DEER_TYPES,
   DEER_DEFS,
@@ -309,7 +309,7 @@ export class World {
       p.x = placed.x;
       p.z = placed.z;
     }
-    p.y = 0;
+    p.y = this.map.groundHeight(p.x, p.z);
     p.hp = p.maxHp;
     p.alive = true;
     p.needsSpawn = false;
@@ -638,10 +638,14 @@ export class World {
     const resolved = resolveMovement(p.x, p.z, nx, nz, buildings);
     p.x = resolved.x;
     p.z = resolved.z;
-    if (input.jump && p.y <= 0.01) p.vy = JUMP_SPEED;
+    const ground = this.map.groundHeight(p.x, p.z);
+    if (input.jump && p.y <= ground + 0.05) p.vy = JUMP_SPEED;
     p.vy -= GRAVITY * TICK_DT;
-    p.y = Math.max(0, p.y + p.vy * TICK_DT);
-    if (p.y === 0) p.vy = 0;
+    p.y = Math.max(ground, p.y + p.vy * TICK_DT);
+    if (p.y <= ground + 0.001) {
+      p.y = ground;
+      p.vy = 0;
+    }
 
     this.finishDueReloads(p);
     const def = WEAPONS[p.weapon];
@@ -754,7 +758,7 @@ export class World {
       d.state = 'idle';
       const nx = d.x + Math.sin(this.tick / 30 + d.homeX) * 0.05;
       const nz = d.z + Math.cos(this.tick / 34 + d.homeZ) * 0.05;
-      this.moveDeer(d, nx, nz, 0);
+      this.moveDeer(d, nx, nz, this.map.groundHeight(nx, nz));
       return;
     }
     d.yaw = Math.atan2(target.x - d.x, target.z - d.z);
@@ -772,16 +776,18 @@ export class World {
     if (d.type === 'helicop') {
       if (d.state !== 'slam' && best < 22) {
         d.state = 'fly';
-        this.moveDeer(d, d.x, d.z, Math.min(10, d.y + 8 * TICK_DT));
+        const hover = this.map.groundHeight(d.x, d.z) + 10;
+        this.moveDeer(d, d.x, d.z, Math.min(hover, d.y + 8 * TICK_DT));
       }
-      if (d.state === 'fly' && d.y >= 9) {
+      if (d.state === 'fly' && d.y >= this.map.groundHeight(d.x, d.z) + 9) {
         d.state = 'slam';
         d.slamUntil = this.now + 400;
       }
       if (d.state === 'slam') {
-        const ny = Math.max(0, d.y - 22 * TICK_DT);
+        const ground = this.map.groundHeight(d.x, d.z);
+        const ny = Math.max(ground, d.y - 22 * TICK_DT);
         this.moveDeer(d, d.x + Math.sin(d.yaw) * def.speed * 1.4 * haste * TICK_DT, d.z + Math.cos(d.yaw) * def.speed * 1.4 * haste * TICK_DT, ny);
-        if (d.y <= 0.05) {
+        if (d.y <= ground + 0.05) {
           for (const p of this.players.values()) {
             if (p.alive && dist(d.x, d.z, p.x, p.z) < 6) this.hurtDeerTarget(p, d, def.damage);
           }
@@ -796,12 +802,12 @@ export class World {
         d,
         d.x + Math.sin(d.yaw) * def.speed * 1.6 * haste * TICK_DT,
         d.z + Math.cos(d.yaw) * def.speed * 1.6 * haste * TICK_DT,
-        Math.min(3.2, d.y + 10 * TICK_DT),
+        Math.min(this.map.groundHeight(d.x, d.z) + 3.2, d.y + 10 * TICK_DT),
       );
       if (best < def.radius + 1.1) {
         d.lastAttack = this.now;
         this.hurtDeerTarget(target, d, def.damage);
-        d.y = 0;
+        d.y = this.map.groundHeight(d.x, d.z);
       }
       return;
     }
@@ -819,7 +825,7 @@ export class World {
       }
       nx += Math.cos(d.yaw) * side * def.speed * 0.7 * TICK_DT;
       nz -= Math.sin(d.yaw) * side * def.speed * 0.7 * TICK_DT;
-      this.moveDeer(d, nx, nz, 0);
+      this.moveDeer(d, nx, nz, this.map.groundHeight(nx, nz));
       if (best < 34 && this.now - d.lastAttack > 1100) {
         d.lastAttack = this.now;
         const speed = d.type === 'magical' ? 28 : 34;
@@ -840,7 +846,10 @@ export class World {
         d,
         d.x + Math.sin(d.yaw) * def.speed * 2.1 * haste * TICK_DT,
         d.z + Math.cos(d.yaw) * def.speed * 2.1 * haste * TICK_DT,
-        0,
+        this.map.groundHeight(
+          d.x + Math.sin(d.yaw) * def.speed * 2.1 * haste * TICK_DT,
+          d.z + Math.cos(d.yaw) * def.speed * 2.1 * haste * TICK_DT,
+        ),
       );
       if (best < def.radius + 1 && this.now - d.lastAttack > 800) {
         d.lastAttack = this.now;
@@ -858,7 +867,7 @@ export class World {
       d,
       d.x + Math.sin(yaw) * def.speed * haste * TICK_DT,
       d.z + Math.cos(yaw) * def.speed * haste * TICK_DT,
-      Math.max(0, d.y - 6 * TICK_DT),
+      Math.max(this.map.groundHeight(d.x, d.z), d.y - 6 * TICK_DT),
     );
     if (best < def.radius + 0.9 && this.now - d.lastAttack > 800) {
       d.lastAttack = this.now;
@@ -873,7 +882,7 @@ export class World {
       owner: d.id,
       ownerKind: 'deer',
       x: d.x,
-      y: 1.4,
+      y: d.y + 1.4,
       z: d.z,
       vx: Math.sin(d.yaw) * speed,
       vy,
@@ -907,7 +916,7 @@ export class World {
     pr.y += pr.vy * TICK_DT;
     pr.z += pr.vz * TICK_DT;
     pr.ttl -= TICK_DT;
-    if (pr.ttl <= 0 || pr.y < 0) {
+    if (pr.ttl <= 0 || pr.y < this.map.groundHeight(pr.x, pr.z)) {
       this.projectiles.delete(pr.id);
       return;
     }
@@ -1111,8 +1120,11 @@ export class World {
   }
 
   private deerNear(x: number, z: number, radius: number): boolean {
+    const r2 = radius * radius;
     for (const d of this.deer.values()) {
-      if (Math.hypot(d.x - x, d.z - z) < radius) return true;
+      const dx = d.x - x;
+      const dz = d.z - z;
+      if (dx * dx + dz * dz < r2) return true;
     }
     return false;
   }
@@ -1166,7 +1178,7 @@ export class World {
       type,
       rarity,
       x,
-      y: 0,
+      y: this.map.groundHeight(x, z),
       z,
       yaw: 0,
       hp,
@@ -1212,26 +1224,31 @@ export class World {
     const clear = this.findClearDeerSpot(x, z, DEER_DEFS[d.type].radius);
     d.x = clear.x;
     d.z = clear.z;
-    d.y = 0;
+    d.y = this.map.groundHeight(d.x, d.z);
     d.hp = d.maxHp;
     d.state = 'idle';
   }
 
+  private deerSpotClear(x: number, z: number, radius: number): boolean {
+    if (!deerSpawnClearOfWater(x, z, this.map.watersAround(x, z, 1))) return false;
+    return deerSpawnClear(x, z, radius, this.nearbyDeerBuildings(x, z));
+  }
+
   private findClearDeerSpot(x: number, z: number, radius: number): { x: number; z: number } {
-    if (deerSpawnClear(x, z, radius, this.nearbyDeerBuildings(x, z))) return { x, z };
+    if (this.deerSpotClear(x, z, radius)) return { x, z };
     for (let i = 0; i < 28; i++) {
       const ang = (i / 28) * Math.PI * 2;
       const rad = 4 + Math.floor(i / 7) * 4;
       const nx = x + Math.cos(ang) * rad;
       const nz = z + Math.sin(ang) * rad;
-      if (deerSpawnClear(nx, nz, radius, this.nearbyDeerBuildings(nx, nz))) return { x: nx, z: nz };
+      if (this.deerSpotClear(nx, nz, radius)) return { x: nx, z: nz };
     }
     const pushed = this.outsideIfInside(x, z);
-    if (deerSpawnClear(pushed.x, pushed.z, radius, this.nearbyDeerBuildings(pushed.x, pushed.z))) return pushed;
+    if (this.deerSpotClear(pushed.x, pushed.z, radius)) return pushed;
     for (let i = 0; i < 16; i++) {
       const nx = pushed.x + Math.cos(i) * (22 + i);
       const nz = pushed.z + Math.sin(i) * (22 + i);
-      if (deerSpawnClear(nx, nz, radius, this.nearbyDeerBuildings(nx, nz))) return { x: nx, z: nz };
+      if (this.deerSpotClear(nx, nz, radius)) return { x: nx, z: nz };
     }
     return pushed;
   }

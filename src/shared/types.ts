@@ -78,6 +78,19 @@ export type BuildingFeature = {
 
 export type TreeFeature = { x: number; z: number; s: number };
 
+export type HeightGrid = {
+  res: number;
+  heights: number[];
+};
+
+export type LandcoverKind = 'grass' | 'woods' | 'parking' | 'beach' | 'shore' | 'water';
+
+export type LandcoverFeature = {
+  id: string;
+  kind: LandcoverKind;
+  pts: [number, number][];
+};
+
 export type SpawnPoint = { id: string; label: string; x: number; z: number };
 
 export type DeerAnchor = {
@@ -97,6 +110,8 @@ export type MapChunk = {
   trees: TreeFeature[];
   chests: ChestSpawn[];
   deerAnchors: DeerAnchor[];
+  heightgrid?: HeightGrid;
+  landcover?: LandcoverFeature[];
 };
 
 export type MapManifest = {

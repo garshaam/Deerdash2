@@ -1,12 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { decorateEnterable } from '../shared/buildings.js';
+import { decorateEnterable, isCuratedEnterable } from '../shared/buildings.js';
+import { deerSpawnClearOfWater } from '../shared/collision.js';
 import { chunkCoord, chunkKey, hashString, projectLatLon, seededRandom, worldSize } from '../shared/geo.js';
 import { containsRealBusinessName, resolveFakeName } from '../shared/names.js';
+import { clipPolygonToRect, lakeMichiganPolygon, pointInWater, shorelineFromLake } from '../shared/water.js';
 import type {
   BuildingFeature,
   CityConfig,
   DeerAnchor,
+  LandcoverFeature,
+  LandcoverKind,
   MapChunk,
   MapManifest,
   RoadFeature,
@@ -50,6 +54,7 @@ function loadOsmDir(dir: string): OsmBundle {
     water: read('water.json'),
     pois: read('pois.json'),
     lake: fs.existsSync(path.join(dir, 'lake.json')) ? read('lake.json') : undefined,
+    landcover: fs.existsSync(path.join(dir, 'landcover.json')) ? read('landcover.json') : undefined,
   };
 }
 
@@ -139,13 +144,13 @@ function isHotspotKind(shop: string | undefined, amenity: string | undefined, bu
   return building === 'retail' || building === 'warehouse' || building === 'commercial' || amenity === 'hospital';
 }
 
-function shouldEnter(kind: string, shop: string | undefined, grocery: boolean, rng: () => number, config: CityConfig): boolean {
-  if (grocery || shop) return true;
-  if (config.enterableKinds.includes(kind)) {
-    if (kind === 'house' || kind === 'residential' || kind === 'yes') return rng() < 0.12;
-    return true;
-  }
-  return false;
+function shouldEnter(
+  grocery: boolean,
+  fakeName: string,
+  shop: string | undefined,
+  amenity: string | undefined,
+): boolean {
+  return isCuratedEnterable({ grocery, fakeName, shop, amenity });
 }
 
 function lakePolygon(bundle: OsmBundle, config: CityConfig, width: number, depth: number): WaterFeature | null {
@@ -173,44 +178,74 @@ function lakePolygon(bundle: OsmBundle, config: CityConfig, width: number, depth
     }
   }
   if (shore.length < 4) {
-    const east = width;
-    return {
-      id: 'lake-michigan',
-      name: 'Lake Michigan',
-      kind: 'lake',
-      closed: true,
-      pts: [
-        [east - 900, 0],
-        [east + 40, 0],
-        [east + 40, depth],
-        [east - 900, depth],
-        [east - 900, 0],
+    return lakeMichiganPolygon(
+      [
+        [width - 2200, 0],
+        [width - 2400, depth * 0.5],
+        [width - 2100, depth],
       ],
-    };
+      width,
+      depth,
+    );
   }
   shore.sort((a, b) => a[1] - b[1]);
   const westMostByBand: [number, number][] = [];
-  const bands = 48;
-  for (let i = 0; i < bands; i++) {
-    const z0 = (depth * i) / bands;
-    const z1 = (depth * (i + 1)) / bands;
-    const slice = shore.filter((p) => p[1] >= z0 && p[1] < z1);
+  const bands = 64;
+  for (let i = 0; i <= bands; i++) {
+    const z = (depth * i) / bands;
+    const slice = shore.filter((p) => Math.abs(p[1] - z) <= depth / bands + 40);
     if (!slice.length) continue;
     slice.sort((a, b) => a[0] - b[0]);
-    westMostByBand.push(slice[0]);
+    westMostByBand.push([slice[0][0], z]);
   }
   if (westMostByBand.length < 2) return null;
-  const pts: [number, number][] = [
-    ...westMostByBand.map(([x, z]) => [round(x), round(z)] as [number, number]),
-    [round(width + 30), round(depth)],
-    [round(width + 30), 0],
-    [round(westMostByBand[0][0]), round(westMostByBand[0][1])],
-  ];
-  return { id: 'lake-michigan', name: 'Lake Michigan', kind: 'lake', closed: true, pts };
+  if (westMostByBand[0][1] > 0) westMostByBand.unshift([westMostByBand[0][0], 0]);
+  if (westMostByBand[westMostByBand.length - 1][1] < depth) {
+    westMostByBand.push([westMostByBand[westMostByBand.length - 1][0], depth]);
+  }
+  return lakeMichiganPolygon(westMostByBand, width, depth);
 }
 
 function emptyChunk(cx: number, cz: number): MapChunk {
-  return { cx, cz, roads: [], water: [], buildings: [], trees: [], chests: [], deerAnchors: [] };
+  return { cx, cz, roads: [], water: [], buildings: [], trees: [], chests: [], deerAnchors: [], landcover: [] };
+}
+
+function landcoverKind(tags: Record<string, string> | undefined): LandcoverKind | null {
+  if (!tags) return null;
+  if (tags.amenity === 'parking') return 'parking';
+  if (tags.natural === 'beach' || tags.natural === 'sand') return 'beach';
+  if (tags.natural === 'wood' || tags.landuse === 'forest' || tags.natural === 'scrub') return 'woods';
+  if (
+    tags.landuse === 'grass' ||
+    tags.landuse === 'meadow' ||
+    tags.landuse === 'recreation_ground' ||
+    tags.landuse === 'village_green' ||
+    tags.landuse === 'cemetery' ||
+    tags.leisure === 'park' ||
+    tags.leisure === 'pitch' ||
+    tags.leisure === 'golf_course' ||
+    tags.leisure === 'garden' ||
+    tags.leisure === 'playground' ||
+    tags.natural === 'grassland' ||
+    tags.natural === 'heath'
+  ) {
+    return 'grass';
+  }
+  return null;
+}
+
+function addLakeToChunks(chunks: Map<string, MapChunk>, lake: WaterFeature, chunkSize: number, width: number, depth: number) {
+  const cols = Math.ceil(width / chunkSize);
+  const rows = Math.ceil(depth / chunkSize);
+  for (let cz = 0; cz < rows; cz++) {
+    for (let cx = 0; cx < cols; cx++) {
+      const clipped = clipPolygonToRect(lake.pts, cx * chunkSize, cz * chunkSize, (cx + 1) * chunkSize, (cz + 1) * chunkSize);
+      if (clipped.length < 4) continue;
+      const chunk = ensureChunk(chunks, cx, cz);
+      chunk.water = chunk.water.filter((w) => w.id !== 'lake-michigan');
+      chunk.water.push({ ...lake, pts: clipped });
+    }
+  }
 }
 
 function ensureChunk(map: Map<string, MapChunk>, cx: number, cz: number): MapChunk {
@@ -238,8 +273,6 @@ export function generateMapFromOsm(config: CityConfig, bundle: OsmBundle): { man
   const size = worldSize(config.bbox, config.scale);
   const pois = poiIndex(bundle.pois, config);
   const chunks = new Map<string, MapChunk>();
-  const rng = seededRandom(hashString(config.id));
-
   for (const el of bundle.roads.elements) {
     if (el.type !== 'way' || !el.geometry?.length) continue;
     const tags = el.tags || {};
@@ -256,7 +289,7 @@ export function generateMapFromOsm(config: CityConfig, bundle: OsmBundle): { man
   }
 
   const lake = lakePolygon(bundle, config, size.width, size.depth);
-  if (lake) addToChunks(chunks, lake.pts, config.chunkSize, (c) => c.water.push(lake));
+  if (lake) addLakeToChunks(chunks, lake, config.chunkSize, size.width, size.depth);
 
   for (const el of bundle.water.elements) {
     if (el.type !== 'way' || !el.geometry?.length) continue;
@@ -273,6 +306,66 @@ export function generateMapFromOsm(config: CityConfig, bundle: OsmBundle): { man
       closed,
     };
     addToChunks(chunks, water.pts, config.chunkSize, (c) => c.water.push(water));
+  }
+
+  const landDocs = bundle.landcover ? [bundle.landcover] : [];
+  for (const doc of landDocs) {
+    for (const el of doc.elements) {
+      const tags = el.tags || {};
+      const kind = landcoverKind(tags);
+      if (!kind) continue;
+      const geoms: { lat: number; lon: number }[][] = [];
+      if (el.type === 'way' && el.geometry?.length) geoms.push(el.geometry);
+      if (el.type === 'relation') {
+        for (const m of (el as OsmRelation).members || []) {
+          if (m.role && m.role !== 'outer') continue;
+          if (m.geometry?.length) geoms.push(m.geometry);
+        }
+      }
+      for (const geom of geoms) {
+        const pts = closeRing(
+          simplify(
+            clipToWorld(
+              geom.map((g) => {
+                const p = projectLatLon(g.lat, g.lon, config.bbox, config.scale);
+                return [p.x, p.z] as [number, number];
+              }),
+              size.width,
+              size.depth,
+            ),
+            22,
+          ),
+        );
+        if (pts.length < 4) continue;
+        const feature: LandcoverFeature = { id: `lc${el.id}-${kind}`, kind, pts };
+        addToChunks(chunks, pts, config.chunkSize, (c) => {
+          c.landcover = c.landcover || [];
+          c.landcover.push(feature);
+        });
+      }
+    }
+  }
+
+  if (lake) {
+    const shore = shorelineFromLake(lake, 48, size.depth);
+    for (let i = 0; i < shore.length - 1; i++) {
+      const a = shore[i];
+      const b = shore[i + 1];
+      const beach: LandcoverFeature = {
+        id: `beach-${i}`,
+        kind: 'beach',
+        pts: closeRing([
+          [round(a[0] - 28), round(a[1])],
+          [round(a[0] + 10), round(a[1])],
+          [round(b[0] + 10), round(b[1])],
+          [round(b[0] - 28), round(b[1])],
+        ]),
+      };
+      addToChunks(chunks, beach.pts, config.chunkSize, (c) => {
+        c.landcover = c.landcover || [];
+        c.landcover.push(beach);
+      });
+    }
   }
 
   let enterableCount = 0;
@@ -301,7 +394,7 @@ export function generateMapFromOsm(config: CityConfig, bundle: OsmBundle): { man
       usedFake.add(fakeName);
     }
     const kind = tags.building || 'yes';
-    const enterable = shouldEnter(kind, shop, grocery, rng, config) || /piggly wiggly/i.test(realName);
+    const enterable = shouldEnter(grocery, fakeName, shop, amenity) || /piggly wiggly/i.test(realName);
     let building: BuildingFeature = {
       id: `b${el.id}`,
       fakeName,
@@ -378,24 +471,28 @@ export function generateMapFromOsm(config: CityConfig, bundle: OsmBundle): { man
           s: 0.8 + localRng() * 0.8,
         });
       }
-      chunk.trees.push(...trees);
+      const waters = [...chunks.values()].flatMap((c) => c.water);
+      chunk.trees.push(...trees.filter((t) => !pointInWater(t.x, t.z, waters)));
       if (!chunk.deerAnchors.some((a) => a.hotspot)) {
         for (let i = 0; i < 3; i++) {
+          const x = round(cx * config.chunkSize + localRng() * config.chunkSize);
+          const z = round(cz * config.chunkSize + localRng() * config.chunkSize);
+          if (!deerSpawnClearOfWater(x, z, waters)) continue;
           chunk.deerAnchors.push({
             id: `wild-${cx}-${cz}-${i}`,
-            x: round(cx * config.chunkSize + localRng() * config.chunkSize),
-            z: round(cz * config.chunkSize + localRng() * config.chunkSize),
+            x,
+            z,
             hotspot: false,
             minLevel: 1,
           });
         }
       }
       if (chunk.chests.length === 0 && localRng() < 0.35) {
-        chunk.chests.push({
-          id: `chest-${cx}-${cz}`,
-          x: round(cx * config.chunkSize + 40 + localRng() * (config.chunkSize - 80)),
-          z: round(cz * config.chunkSize + 40 + localRng() * (config.chunkSize - 80)),
-        });
+        const x = round(cx * config.chunkSize + 40 + localRng() * (config.chunkSize - 80));
+        const z = round(cz * config.chunkSize + 40 + localRng() * (config.chunkSize - 80));
+        if (!pointInWater(x, z, waters)) {
+          chunk.chests.push({ id: `chest-${cx}-${cz}`, x, z });
+        }
       }
     }
   }

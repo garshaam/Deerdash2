@@ -95,6 +95,17 @@ function drawWorldFeatures(
   viewScale: number,
 ): void {
   for (const chunk of chunks) {
+    for (const cover of chunk.landcover || []) {
+      if (cover.pts.length < 3) continue;
+      ctx.beginPath();
+      cover.pts.forEach((p, i) => (i ? ctx.lineTo(tx(p[0]), tz(p[1])) : ctx.moveTo(tx(p[0]), tz(p[1]))));
+      ctx.closePath();
+      ctx.fillStyle = cover.kind === 'woods' ? '#2f6a34' : cover.kind === 'parking' ? '#6a6a6e' : cover.kind === 'beach' || cover.kind === 'shore' ? '#d2c08a' : '#7cbc62';
+      ctx.fill();
+    }
+  }
+
+  for (const chunk of chunks) {
     ctx.strokeStyle = '#3d6ea8';
     ctx.fillStyle = '#2f78b5';
     for (const water of chunk.water) {

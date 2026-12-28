@@ -12,6 +12,7 @@ export function predictLocal(
   skills: Skills,
   buildings: BuildingFeature[],
   dt: number,
+  groundAt?: (x: number, z: number) => number,
 ): Pose {
   const step = Math.min(0.05, Math.max(0, dt));
   const speed = (input.sprint ? SPRINT_SPEED : WALK_SPEED) * moveSpeedMul(skills);
@@ -19,10 +20,14 @@ export function predictLocal(
   const nx = pose.x + moved.x * speed * step;
   const nz = pose.z + moved.z * speed * step;
   const resolved = resolveMovement(pose.x, pose.z, nx, nz, buildings);
+  const x = Number.isFinite(resolved.x) ? resolved.x : pose.x;
+  const z = Number.isFinite(resolved.z) ? resolved.z : pose.z;
+  const ground = groundAt ? groundAt(x, z) : 0;
+  const airborne = Number.isFinite(pose.y) && pose.y > ground + 0.08;
   return {
-    x: Number.isFinite(resolved.x) ? resolved.x : pose.x,
-    y: Number.isFinite(pose.y) ? pose.y : 0,
-    z: Number.isFinite(resolved.z) ? resolved.z : pose.z,
+    x,
+    y: airborne ? pose.y : ground,
+    z,
     yaw: input.yaw,
   };
 }
